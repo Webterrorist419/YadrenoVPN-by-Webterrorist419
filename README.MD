@@ -11,7 +11,7 @@
 На сервере Ubuntu/Debian с systemd и Python 3.10+ выполните одну команду:
 
 ```bash
-sudo python3 -c 'import getpass, os, urllib.request as u; os.environ["YADRENO_GITHUB_TOKEN"] = getpass.getpass("GitHub token: "); r = u.Request("https://api.github.com/repos/Webterrorist419/YadrenoVPN-by-Webterrorist419/contents/deploy/github_install.py?ref=main", headers={"Accept": "application/vnd.github.raw+json"}); r.add_unredirected_header("Authorization", "Bearer " + os.environ["YADRENO_GITHUB_TOKEN"]); exec(compile(u.urlopen(r, timeout=60).read(), "github_install.py", "exec"))'
+sudo python3 -c 'import getpass, os, urllib.request as u; os.environ["YADRENO_GITHUB_TOKEN"] = getpass.getpass("GitHub token: ").strip(); r = u.Request("https://api.github.com/repos/Webterrorist419/YadrenoVPN-by-Webterrorist419/contents/deploy/github_install.py?ref=main", headers={"Accept": "application/vnd.github.raw+json"}); r.add_unredirected_header("Authorization", "Bearer " + os.environ["YADRENO_GITHUB_TOKEN"]); exec(compile(u.urlopen(r, timeout=60).read(), "github_install.py", "exec"))'
 ```
 
 Введите GitHub-токен с доступом к этому репозиторию. Для fine-grained token достаточно разрешения **Contents: Read-only**. Ввод скрыт; токен не сохраняется в файлы и удаляется из окружения перед запуском меню. Репозиторий остаётся приватным: обычная публичная ссылка `curl` без авторизации не даст доступ к коду.
