@@ -39,7 +39,9 @@ def catalog(namespace: str, code: str):
 
 def text(key: str, *, locale: str | None = None, **values) -> str:
     """Render core-owned copy; caller retains HTML escaping and output-format ownership."""
-    code = normalize_language(locale) if locale is not None else language()
+    # Administration always uses Russian; user-facing pages use the installation's
+    # seeded SQLite texts and keep their chosen language.
+    code = normalize_language(locale) if locale is not None else DEFAULT_LANGUAGE
     template = catalog('admin', code)[key]
     if isinstance(template, dict):
         from babel import Locale

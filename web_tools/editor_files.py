@@ -73,12 +73,20 @@ def directory_handle(root, relative='', *, create=False):
             checked_directory(current)
         yield current, None
         return
-    descriptor = os.open(root.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    # Ancestors only need search permission. O_RDONLY incorrectly requires
+    # listing /opt/yadrenovpn, which the instance manager deliberately sets 0711.
+    directory_flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    search_flags = getattr(os, 'O_PATH', os.O_RDONLY) | directory_flags
+    descriptor = os.open(root.anchor, search_flags)
     try:
         for part in root.parts[1:]:
-            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+            child = os.open(part, search_flags, dir_fd=descriptor)
             os.close(descriptor)
             descriptor = child
+        # scandir and fsync require a readable descriptor for the selected root.
+        child = os.open('.', os.O_RDONLY | directory_flags, dir_fd=descriptor)
+        os.close(descriptor)
+        descriptor = child
         checked_info(os.fstat(descriptor), directory=True, path=root)
         current = root
         for part in parts:
@@ -135,7 +143,9 @@ def scan_sources(root):
                     if entry.name in CUSTOM_SOURCE_IGNORED:
                         continue
                     name = '/'.join(filter(None, (relative, entry.name)))
-                    info = entry.stat(follow_symlinks=False)
+                    # Windows DirEntry metadata omits the hardlink count. lstat
+                    # retrieves it while preserving the no-symlink boundary.
+                    info = (folder / entry.name).lstat() if os.name == 'nt' else entry.stat(follow_symlinks=False)
                     if stat.S_ISDIR(info.st_mode):
                         checked_info(info, directory=True, path=folder / entry.name)
                         directories += 1

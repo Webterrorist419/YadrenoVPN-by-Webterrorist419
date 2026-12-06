@@ -25,7 +25,7 @@ __all__ = [
 
 SERVER_SELECT_FIELDS = """
     id, name, host, port, web_base_path, login, password, is_active, protocol,
-    api_token, panel_version, panel_checked_at, inbound_group_id
+    api_token, panel_version, panel_checked_at, inbound_group_id, max_users
 """
 
 def get_all_servers() -> List[Dict[str, Any]]:

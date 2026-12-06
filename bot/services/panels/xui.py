@@ -120,7 +120,7 @@ class XUIClient(BaseVPNClient):
             except (TypeError, ValueError):
                 timeout_seconds = DEFAULT_PANEL_TIMEOUT_SECONDS
             self.session = aiohttp.ClientSession(
-                connector=aiohttp.TCPConnector(ssl=False, limit_per_host=8),
+                connector=aiohttp.TCPConnector(limit_per_host=8),
                 cookie_jar=aiohttp.CookieJar(unsafe=True),
                 timeout=aiohttp.ClientTimeout(total=timeout_seconds),
             )
@@ -1585,6 +1585,10 @@ class XUIClient(BaseVPNClient):
                 attached = set()
                 client_payload: Dict[str, Any] = {
                     "email": email,
+                    # The panel only generates credentials for the first inbound's
+                    # protocol, so seed both for the shared subscription client.
+                    "password": uuid.uuid4().hex,
+                    "auth": uuid.uuid4().hex,
                     "totalGB": total_bytes,
                     "expiryTime": expiry,
                     "enable": bool(enable),

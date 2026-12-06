@@ -182,7 +182,7 @@ def _key_details_traffic_exhausted(ctx: dict) -> bool:
 
 
 def _resolve_key_show_subscription(ctx: dict) -> Optional[dict]:
-    """Button to show subscription link."""
+    """Open the subscription URL, keeping a retry action when it is unavailable."""
     key_id = _get_key_details_id(ctx)
     if not key_id:
         return None
@@ -190,7 +190,12 @@ def _resolve_key_show_subscription(ctx: dict) -> Optional[dict]:
         return None
     if _key_details_is_unconfigured(ctx) or _key_details_traffic_exhausted(ctx):
         return None
-    return {"callback_data": f"key_show:{key_id}"}
+    if ctx.get('_subscription_owner_verified') is False:
+        return None
+    from bot.utils.subscription_links import safe_subscription_url
+
+    url = safe_subscription_url(ctx.get('subscription_url'))
+    return {'url': url} if url else {'callback_data': f'key_show:{key_id}'}
 
 
 def _resolve_key_configure(ctx: dict) -> Optional[dict]:

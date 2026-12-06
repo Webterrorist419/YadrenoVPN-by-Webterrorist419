@@ -66,22 +66,7 @@ def admin_main_menu_kb() -> InlineKeyboardMarkup:
         InlineKeyboardButton(text=_tr('admin_misc.admin_main_menu_kb.4'), callback_data='admin_marketing')
     )
     builder.row(
-        InlineKeyboardButton(text=_tr('admin_misc.admin_main_menu_kb.5'), callback_data='admin_bot_settings'),
-        InlineKeyboardButton(text=_tr('admin_misc.admin_main_menu_kb.6'), callback_data='admin_extensions_diagnostics')
-    )
-    builder.row(
-        InlineKeyboardButton(
-            text=_tr('admin_misc.admin_main_menu_kb.7'),
-            callback_data='admin_yadreno_customization',
-            style='primary',
-        )
-    )
-    builder.row(
-        InlineKeyboardButton(
-            text='🤖 Yadreno Admin',
-            callback_data='admin_yadreno',
-            style='primary',
-        )
+        InlineKeyboardButton(text=_tr('admin_misc.admin_main_menu_kb.5'), callback_data='admin_bot_settings')
     )
     builder.row(InlineKeyboardButton(text=_tr('admin_misc.admin_main_menu_kb.8'), callback_data='admin_author_support', style='success'))
     builder.row(home_button())
@@ -101,7 +86,6 @@ def admin_logs_menu_kb() -> InlineKeyboardMarkup:
     """Log download menu."""
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text=_tr('admin_misc.admin_logs_menu_kb.1'), callback_data='admin_download_log_full'), InlineKeyboardButton(text=_tr('admin_misc.admin_logs_menu_kb.2'), callback_data='admin_download_log_errors'))
-    builder.row(InlineKeyboardButton(text=_tr('admin_misc.admin_logs_menu_kb.3'), callback_data='admin_send_log_to_yadreno'))
     builder.row(InlineKeyboardButton(text=_tr('admin_misc.admin_logs_menu_kb.4'), callback_data='admin_clear_logs_confirm'))
     builder.row(back_button('admin_bot_settings'), home_button())
     return builder.as_markup()

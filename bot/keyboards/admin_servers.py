@@ -59,6 +59,7 @@ def server_view_kb(server_id: int, is_active: bool, show_group_button: bool=Fals
     """
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text=_tr('admin_servers.server_view_kb.1'), callback_data=f'admin_server_edit:{server_id}'))
+    builder.row(InlineKeyboardButton(text='⚖️ Лимит пользователей', callback_data=f'admin_server_capacity:{server_id}'))
     toggle_text = _tr('admin_servers.server_view_kb.2') if is_active else _tr('admin_servers.server_view_kb.3')
     builder.row(InlineKeyboardButton(text=toggle_text, callback_data=f'admin_server_toggle:{server_id}'))
     if show_group_button:

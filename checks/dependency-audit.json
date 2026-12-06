@@ -1,0 +1,182 @@
+{
+  "checked_at": "2026-12-04T13:27:06.732872+00:00",
+  "database": "PyPI JSON version advisories",
+  "scope": "Installed application requirements and active dependency closure on this test platform",
+  "missing": [],
+  "results": [
+    {
+      "package": "aiofiles",
+      "version": "25.1.0",
+      "source": "https://pypi.org/pypi/aiofiles/25.1.0/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "aiogram",
+      "version": "3.34.0",
+      "source": "https://pypi.org/pypi/aiogram/3.34.0/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "aiohappyeyeballs",
+      "version": "2.7.1",
+      "source": "https://pypi.org/pypi/aiohappyeyeballs/2.7.1/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "aiohttp",
+      "version": "3.14.5",
+      "source": "https://pypi.org/pypi/aiohttp/3.14.5/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "aiosignal",
+      "version": "1.4.0",
+      "source": "https://pypi.org/pypi/aiosignal/1.4.0/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "annotated-types",
+      "version": "0.8.0",
+      "source": "https://pypi.org/pypi/annotated-types/0.8.0/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "argon2-cffi",
+      "version": "25.1.0",
+      "source": "https://pypi.org/pypi/argon2-cffi/25.1.0/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "argon2-cffi-bindings",
+      "version": "26.2.0",
+      "source": "https://pypi.org/pypi/argon2-cffi-bindings/26.2.0/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "attrs",
+      "version": "26.1.0",
+      "source": "https://pypi.org/pypi/attrs/26.1.0/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "babel",
+      "version": "2.19.0",
+      "source": "https://pypi.org/pypi/babel/2.19.0/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "certifi",
+      "version": "2026.11.20",
+      "source": "https://pypi.org/pypi/certifi/2026.11.20/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "cffi",
+      "version": "2.1.1",
+      "source": "https://pypi.org/pypi/cffi/2.1.1/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "colorama",
+      "version": "0.4.6",
+      "source": "https://pypi.org/pypi/colorama/0.4.6/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "cryptography",
+      "version": "50.0.2",
+      "source": "https://pypi.org/pypi/cryptography/50.0.2/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "frozenlist",
+      "version": "1.8.0",
+      "source": "https://pypi.org/pypi/frozenlist/1.8.0/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "idna",
+      "version": "3.21",
+      "source": "https://pypi.org/pypi/idna/3.21/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "magic-filter",
+      "version": "1.0.12",
+      "source": "https://pypi.org/pypi/magic-filter/1.0.12/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "multidict",
+      "version": "7.2.1",
+      "source": "https://pypi.org/pypi/multidict/7.2.1/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "phonenumbers",
+      "version": "9.0.45",
+      "source": "https://pypi.org/pypi/phonenumbers/9.0.45/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "pillow",
+      "version": "13.0.0",
+      "source": "https://pypi.org/pypi/pillow/13.0.0/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "propcache",
+      "version": "0.5.4",
+      "source": "https://pypi.org/pypi/propcache/0.5.4/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "pycparser",
+      "version": "3.12",
+      "source": "https://pypi.org/pypi/pycparser/3.12/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "pydantic",
+      "version": "2.14.4",
+      "source": "https://pypi.org/pypi/pydantic/2.14.4/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "pydantic-core",
+      "version": "2.50.5",
+      "source": "https://pypi.org/pypi/pydantic-core/2.50.5/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "pyjwt",
+      "version": "2.15.1",
+      "source": "https://pypi.org/pypi/pyjwt/2.15.1/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "qrcode",
+      "version": "8.2",
+      "source": "https://pypi.org/pypi/qrcode/8.2/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "typing-extensions",
+      "version": "4.16.0",
+      "source": "https://pypi.org/pypi/typing-extensions/4.16.0/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "typing-inspection",
+      "version": "0.4.5",
+      "source": "https://pypi.org/pypi/typing-inspection/0.4.5/json",
+      "vulnerabilities": []
+    },
+    {
+      "package": "yarl",
+      "version": "1.25.1",
+      "source": "https://pypi.org/pypi/yarl/1.25.1/json",
+      "vulnerabilities": []
+    }
+  ]
+}

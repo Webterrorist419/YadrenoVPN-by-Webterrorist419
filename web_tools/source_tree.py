@@ -87,7 +87,7 @@ def ensure(root):
         if (runtime / 'source-transition.json').exists():
             from web_tools.source_transition import materialize
             materialize(root)
-        if folder.exists():
+        if folder.exists() and any(folder.iterdir()):
             manifest = folder / 'manifest.json'
             try:
                 legacy = manifest.exists() and json.loads(read_regular(folder, 'manifest.json')).get('format_version') == 1

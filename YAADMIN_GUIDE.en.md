@@ -1,3 +1,5 @@
+> **Локальная сборка:** инструкции установки, обновления, сайта и YadrenoAdmin из оригинального руководства не применяются. Актуальное управление описано в [README.MD](README.MD). YadrenoAdmin в этой сборке удалён.
+
 # Yadreno Admin: built-in agent guide
 
 This guide covers only the Yadreno Admin agent built into YadrenoVPN. It does not describe ordinary admin-panel functions or the bot's internals. For administration through menu buttons, see [ADMIN_GUIDE.en.md](ADMIN_GUIDE.en.md).

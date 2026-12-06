@@ -10,7 +10,10 @@ async def settings(request):
 
 
 async def preview(request):
-    return web.json_response(web_ui.preview_snapshot(request[SESSION_KEY]))
+    # The shipped platform hides its editor on 403. This build has no remote
+    # customization lane; site operation belongs to the local manager.
+    from core.results import CoreError
+    raise CoreError('access_denied')
 
 
 async def preset(request):

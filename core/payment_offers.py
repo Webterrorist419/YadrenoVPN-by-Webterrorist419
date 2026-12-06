@@ -58,6 +58,10 @@ def validate_purchase(account, payload):
             user_id=account.account_id, tariff_id=tariff_id, vpn_key_id=key_id):
         raise CoreError('tariff_unavailable')
     _positive(tariff.get('price_minor'), 'tariff.price_minor')
+    if purpose == 'key_purchase':
+        from bot.utils.groups import get_servers_for_key
+        if not db.filter_available_servers(get_servers_for_key(tariff_id), user_id=account.account_id):
+            raise CoreError('server_unavailable')
     return tariff
 
 

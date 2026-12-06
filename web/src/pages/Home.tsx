@@ -1,13 +1,13 @@
-import { ArrowRight, ArrowUpRight, ChevronDown, Clock3, Layers2, Smartphone, WifiOff } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, ChevronDown, Clock3, Layers2, WifiOff } from 'lucide-react';
 import { Badge, Button, PageHeading, RowButton } from '../components/Ui';
 import { SubscriptionMetrics } from '../components/SubscriptionMetrics';
 import { ru } from '../i18n/ru';
 import type { ClientView, HomeState, SubscriptionView } from '../model';
 
-export function Home({ state, subscription, hasMultiple, client, onSubscriptions, onConnect, onGuide, onClient, onRenew, onBuy, onTrial, onRetry,
+export function Home({ state, subscription, hasMultiple, client, onSubscriptions, onConnect, onGuide, onRenew, onBuy, onTrial, onRetry,
   trialAvailable = true, renewAvailable = true, connecting = false, connectLabel, onSelectSubscription, onDevices, onDetails, canConnect = true }: {
   state: HomeState; subscription: SubscriptionView; hasMultiple: boolean; client: ClientView;
-  onSubscriptions: () => void; onConnect: () => void; onGuide: () => void; onClient: () => void;
+  onSubscriptions: () => void; onConnect: () => void; onGuide: () => void;
   onRenew: () => void; onBuy: () => void; onTrial: () => void; onRetry: () => void;
   trialAvailable?: boolean; renewAvailable?: boolean; connecting?: boolean; connectLabel?: string;
   onSelectSubscription?: () => void; onDevices?: () => void; onDetails?: () => void; canConnect?: boolean;
@@ -39,8 +39,7 @@ export function Home({ state, subscription, hasMultiple, client, onSubscriptions
     {state === 'traffic' && <p className="state-hint">{ru.trafficCaption}</p>}
     {devices && <p className="state-hint">{ru.devicesCaption}</p>}
     <Button className="wide main-action" disabled={connecting && !renewal && !devices && canConnect} onClick={action} data-ui="home.connect.primary">{label}{renewal || devices || !canConnect ? <ArrowRight size={20} aria-hidden="true" /> : <ArrowUpRight size={20} aria-hidden="true" />}</Button>
-    {canConnect && !renewal && !devices && <><RowButton data-ui="home.client.change" icon={<Smartphone size={21} aria-hidden="true" />} title={client.name} caption={ru.client} onClick={onClient} />
-      <Button tone="secondary" className="wide" onClick={onGuide}>{ru.connectionHelp}<ArrowRight size={20} aria-hidden="true" /></Button></>}
+    {canConnect && !renewal && !devices && <Button tone="secondary" className="wide separated" onClick={onGuide}>{ru.connectionHelp}<ArrowRight size={20} aria-hidden="true" /></Button>}
     {!canConnect && <Button tone="secondary" className="wide separated" onClick={onRetry}>{ru.refresh}</Button>}
   </section><div className="home-aside"><SubscriptionMetrics subscription={subscription} onDevices={onDevices} />
     {renewAvailable && !renewal && <section className="panel" data-ui="home.renew"><RowButton icon={<Clock3 size={22} aria-hidden="true" />} title={ru.renew} caption={ru.renewalCompactCaption} onClick={onRenew} /></section>}

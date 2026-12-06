@@ -9,7 +9,6 @@ from .admin_misc import back_button, home_button, cancel_button, state_pair_butt
 def bot_settings_kb() -> InlineKeyboardMarkup:
     """Keyboard of the bot settings section."""
     builder = InlineKeyboardBuilder()
-    builder.row(InlineKeyboardButton(text=_tr('admin_settings.bot_settings_kb.1'), callback_data='admin_update_bot'))
     builder.row(InlineKeyboardButton(text=_tr('admin_settings.bot_settings_kb.2'), callback_data='admin_web'))
     builder.row(InlineKeyboardButton(text=_tr('admin_settings.bot_settings_kb.3'), callback_data='admin_backup_create'))
     builder.row(InlineKeyboardButton(

@@ -9,7 +9,8 @@ import ssl
 
 import aiohttp
 
-from web_api.editor_upload import MAX_UPLOAD_BODY
+from bot.services.temporary_files import UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES
+MAX_UPLOAD_BODY = UPLOAD_MAX_FILES * UPLOAD_MAX_BYTES + 64 * 1024
 from web_tools.setup_options import SetupError
 
 UPLOAD_PATH = '/api/v1/admin/ui/editor/uploads'

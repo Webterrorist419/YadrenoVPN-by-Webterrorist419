@@ -9,6 +9,7 @@ from typing import Any, Mapping
 
 from bot.services.panel_sync_coordinator import regular_panel_operation
 from bot.services.user_locks import user_locks
+from bot.services.server_capacity import capacity_guard
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +158,8 @@ def _load_setup_context(
     if get_key_entitlement(key_id):
         from bot.services.order_terms import key_servers
         raw_servers = key_servers(key)
-    servers = tuple(dict(server) for server in raw_servers)
+    from database.requests import filter_available_servers
+    servers = tuple(dict(server) for server in filter_available_servers(raw_servers, user_id=user['id']))
     return _SetupContext(
         order=dict(order),
         key=dict(key),
@@ -308,6 +310,7 @@ async def provision_new_key(
 
 
 @regular_panel_operation
+@capacity_guard
 async def _provision_resolved_new_key(
     setup: NewKeySetupResult,
 ) -> NewKeySetupResult:

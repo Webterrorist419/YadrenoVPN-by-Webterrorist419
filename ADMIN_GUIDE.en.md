@@ -1,3 +1,5 @@
+> **Локальная сборка:** инструкции установки, обновления, сайта и YadrenoAdmin из оригинального руководства не применяются. Актуальное управление описано в [README.MD](README.MD). YadrenoAdmin в этой сборке удалён.
+
 # Bot administrator guide
 
 This document covers only the actions available through the Yadreno VPN Telegram bot's admin panel.

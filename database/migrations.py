@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 # The preceding blocking release guarantees this schema before an upgrade.
 INITIAL_VERSION = 134
-LATEST_VERSION = 134
+LATEST_VERSION = 135
 
 
 DEFAULT_BROADCAST_STYLE_PROFILE = {
@@ -2167,7 +2167,20 @@ def migration_initial(conn: sqlite3.Connection) -> None:
 
 
 # Future schema changes start at version 135. Never renumber persisted versions.
-MIGRATIONS = {}
+def migration_135(conn):
+    conn.execute('ALTER TABLE servers ADD COLUMN max_users INTEGER NOT NULL DEFAULT 0 CHECK(max_users >= 0)')
+    conn.execute('''CREATE TABLE server_capacity_reservations (
+        server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(server_id, token))''')
+    conn.execute('CREATE INDEX idx_capacity_active_keys ON vpn_keys(server_id, user_id, expires_at)')
+    # Clear credentials and switches belonging to the removed remote control plane.
+    conn.execute("UPDATE settings SET value='' WHERE key='yadreno_admin_api_key'")
+    conn.execute("UPDATE settings SET value='0' WHERE key='update_notifications_enabled'")
+
+
+MIGRATIONS = {135: migration_135}
 
 
 def _assert_migration_database_integrity(

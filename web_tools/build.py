@@ -175,8 +175,9 @@ def compile_files(root, runtime, custom, stage, *, build_id, instance_id, toolch
     typecheck_root = custom / 'src' if custom == web else custom
     tsconfig = {'extends': str(web / 'tsconfig.json'),
                 'compilerOptions': {'paths': paths, 'types': [], 'typeRoots': [str(web / 'node_modules/@types')]},
-                'include': [str(web / 'node_modules/vite/client.d.ts'),
-                            str(web / 'platform/app-entry.tsx'), str(typecheck_root / '**' / '*.tsx'), str(typecheck_root / '**' / '*.ts')]}
+                'include': [(web / 'node_modules/vite/client.d.ts').as_posix(),
+                            (web / 'platform/app-entry.tsx').as_posix(),
+                            (typecheck_root / '**' / '*.tsx').as_posix(), (typecheck_root / '**' / '*.ts').as_posix()]}
     atomic_write(stage / 'tsconfig.json', canonical(tsconfig))
     with (stage / 'build.log').open('wb') as log:
         try:

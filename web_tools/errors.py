@@ -26,7 +26,7 @@ def failure(error, *, operation, root=None, log=True):
     """Return a bounded diagnostic, never a stack trace or a suggestion to repair core."""
     reference = uuid.uuid4().hex[:16]
     if log:
-        from bot.services import yadreno_admin_web_diagnostics as diagnostics
+        from bot.services import web_diagnostics as diagnostics
         reference = diagnostics.report_recoverable(error) or reference
         if diagnostics.current() is None:
             logger.error('Web operation %s failed; diagnostic=%s', operation, reference, exc_info=error)

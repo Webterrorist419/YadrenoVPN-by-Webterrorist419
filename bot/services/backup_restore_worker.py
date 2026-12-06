@@ -23,6 +23,8 @@ RESULT_FILENAME = 'backup_restore_result.json'
 
 def schedule_restore(job_id: str, admin_id: int, *, root: Path = PROJECT_ROOT) -> None:
     require_admin(admin_id)
+    if os.environ.get('YADRENO_DATABASE_PATH'):
+        raise ValueError('Восстановление базы экземпляра: sudo bash install.sh restore-db ИМЯ --file /путь/vpn_bot.db')
     if maintenance._repository_guard_is_active():
         raise ValueError(_tr('backup_restore_worker.schedule_restore.1'))
     with maintenance.update_operation_lock(root):

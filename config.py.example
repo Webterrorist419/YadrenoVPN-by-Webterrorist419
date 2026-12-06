@@ -35,10 +35,6 @@ TELEGRAM_API_URL = "https://api.telegram.org"
 # TELEGRAM_OAUTH_URL = "http://10.70.1.1:8081/telegram-oauth"
 # TELEGRAM_OAUTH_URL = ["https://oauth-proxy-1.example.com", "https://oauth-proxy-2.example.com"]
 
-# Ссылка на GitHub репозиторий для автообновления
-# Формат: https://github.com/username/repo.git или git@github.com:username/repo.git
-GITHUB_REPO_URL = "https://github.com/plushkinv/YadrenoVPN.git"  # Укажите URL вашего репозитория
-
 # Client Configuration Defaults
 DEFAULT_LIMIT_IP = 1  # Ограничение кол-ва одновременных подключений (1 ключ = 1 устройство)
 DEFAULT_TOTAL_GB = 1024 * 1024 * 1024 * 1024  # 1 TB в байтах (лимит трафика на ключ)

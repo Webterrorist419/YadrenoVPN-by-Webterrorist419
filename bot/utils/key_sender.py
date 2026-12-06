@@ -8,6 +8,7 @@ from typing import Mapping, Optional
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
+    InlineKeyboardButton,
     Message,
 )
 
@@ -222,6 +223,8 @@ async def _prepare_key_delivery_page(
 ):
     """Prepares key-delivery text, media and keyboard through one page flow."""
     from bot.utils.page_renderer import PreparedPageRender, prepare_page_render, render_page_text
+    from bot.utils.subscription_links import safe_subscription_url
+    from localization import language, seed_text
 
     render_context = {
         KEY_DELIVERY_CONTEXT_RAW: raw_value,
@@ -236,6 +239,12 @@ async def _prepare_key_delivery_page(
     render_context = _add_payment_order(render_context, order_id)
     navigation = _key_delivery_navigation(admin_return_key_id)
     render_context.update(navigation.pop('context', {}))
+    subscription_url = safe_subscription_url(raw_value)
+    if subscription_url:
+        navigation['prepend_buttons'] = [[InlineKeyboardButton(
+            text=seed_text('page.key_details.button.btn_key_show_subscription', language()),
+            url=subscription_url,
+        )]]
 
     prepared = await prepare_page_render(
         _get_key_delivery_page_flow_target(messageable),
@@ -384,6 +393,7 @@ async def send_key_with_qr(
     """
     from bot.services.vpn_api import get_subscription_url_for_key
     from bot.utils.key_pages import build_key_page_context
+    from bot.utils.subscription_links import safe_subscription_url
 
     navigation_kwargs = (
         {'admin_return_key_id': admin_return_key_id}
@@ -411,7 +421,7 @@ async def send_key_with_qr(
                 raise KeyDeliveryError('incomplete_key_data')
             return
 
-        sub_url = await get_subscription_url_for_key(key_data)
+        sub_url = safe_subscription_url(await get_subscription_url_for_key(key_data))
         if not sub_url:
             logger.error('Subscription URL is unavailable for key %s', key_data.get('id'))
             await _send_error(messageable, order_id=order_id, **navigation_kwargs)

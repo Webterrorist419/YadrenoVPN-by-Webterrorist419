@@ -1,19 +1,18 @@
 import { useState } from 'react';
-import { ArrowUpRight, Check, Copy, Download, QrCode, Smartphone } from 'lucide-react';
+import { ArrowUpRight, Check, Copy, Download, QrCode } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Button, Dialog, PageHeading, RowButton } from '../components/Ui';
+import { Button, Dialog, PageHeading } from '../components/Ui';
 import { ru } from '../i18n/ru';
 import type { ClientView, SubscriptionView } from '../model';
 
-export function Connect({ subscription, client, accessUrl, onBack, onClient, onOpen, onInstall, copy, canImport = true, importing = false }: {
-  subscription: SubscriptionView; client: ClientView; accessUrl: string; onBack: () => void; onClient: () => void;
+export function Connect({ subscription, client, accessUrl, onBack, onOpen, onInstall, copy, canImport = true, importing = false }: {
+  subscription: SubscriptionView; client: ClientView; accessUrl: string; onBack: () => void;
   onOpen: () => void; onInstall: (url?: string) => void; copy: (value: string) => Promise<boolean>; canImport?: boolean; importing?: boolean;
 }) {
   const [copied, setCopied] = useState<boolean | null>(null);
   const [qr, setQr] = useState(false);
   return <><PageHeading title={client.name} caption={ru.connectionHelp + ' · ' + subscription.name} back={onBack} autoFocus />
     <div className="connect-layout"><section className="panel steps-card">
-      <RowButton icon={<Smartphone size={23} />} title={client.name} caption={client.platforms} onClick={onClient} trailing={<span className="text-link">{ru.change}</span>} />
       <ol className="connection-steps">
         <li><span className="step-number">1</span><div><h2>{ru.stepInstall}</h2><p>{client.description ?? ru.stepInstallCaption}</p>
           <div className="action-list">{client.installLinks?.length ? client.installLinks.map(link =>

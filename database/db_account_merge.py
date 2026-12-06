@@ -69,6 +69,7 @@ def merge_account_with_conn(conn, source_id: int, target_id: int, now: int, *, s
                   'semantic_action_contexts', 'payment_offers', 'extension_scheduled_tasks', 'panel_identity_renames',
                   'module_uploads', 'module_webhook_bindings'):
         _move(conn, table, ('user_id',), source_id, target_id)
+    _move(conn, 'server_capacity_reservations', ('user_id',), source_id, target_id)
     _move(conn, 'promo_codes', ('issued_to_user_id',), source_id, target_id)
     _move(conn, 'payment_referral_effects', ('referrer_id', 'payer_id'), source_id, target_id)
     for table in ('trial_activations', 'lapsed_coupon_deliveries', 'account_operations'):

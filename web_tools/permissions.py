@@ -21,7 +21,10 @@ def permission_issue(path, info=None, *, private=False):
     info = Path(path).stat() if info is None else info
     expected = os.getuid()
     forbidden = info.st_mode & (0o077 if private else 0o022)
-    if info.st_uid == expected and not forbidden:
+    # Read-only product sources may be installed by root while the runtime runs
+    # as a dedicated service user. Private runtime material still belongs to it.
+    trusted_owner = info.st_uid == expected or (not private and info.st_uid == 0)
+    if trusted_owner and not forbidden:
         return None
     import pwd
 

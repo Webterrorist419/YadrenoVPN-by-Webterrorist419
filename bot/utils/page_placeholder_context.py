@@ -223,6 +223,18 @@ async def enrich_page_placeholder_context(
         for key, value in (await build_my_keys_context_values(_context_int(enriched, 'telegram_id'))).items():
             enriched.setdefault(key, value)
 
+    if page_key == 'key_details':
+        # Never accept a subscription secret from supplied rendering context.
+        from database.requests import get_key_details_for_user
+        from bot.services.vpn_api import get_subscription_url_for_key
+        from bot.utils.subscription_links import safe_subscription_url
+        enriched.pop('subscription_url', None)
+        key_id = _context_int(enriched, 'key_id')
+        telegram_id = _context_int(enriched, 'telegram_id')
+        key = get_key_details_for_user(key_id, telegram_id) if key_id and telegram_id else None
+        enriched['_subscription_owner_verified'] = key is not None
+        if key:
+            enriched['subscription_url'] = safe_subscription_url(await get_subscription_url_for_key(key))
     return enriched
 
 

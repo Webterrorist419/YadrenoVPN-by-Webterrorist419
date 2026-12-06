@@ -173,12 +173,7 @@ def _bounded_detail(value: Any, *, limit: int = 1200) -> str:
 
 
 def _repository_guard_is_active() -> bool:
-    """Return the in-process Yadreno Admin repository-fence state."""
-    try:
-        from bot.services.yadreno_admin_core_guard import is_repository_guard_active
-    except ImportError:
-        return False
-    return bool(is_repository_guard_active())
+    return False
 
 
 def _resolve_project_root(project_root: str | Path | None = None) -> Path:
@@ -2854,78 +2849,7 @@ def schedule_admin_update(
     clean_untracked: bool = False,
     block_updates: bool = False,
 ) -> tuple[bool, str]:
-    """Prepare an update and start the installed updater service template."""
-    root = _resolve_project_root(project_root)
-    if _repository_guard_is_active():
-        return False, (
-            _tr('update_rollback.schedule_admin_update.1')
-        )
-    try:
-        install_registered_updater_service(
-            project_root=root,
-            service_name=service_name,
-        )
-    except Exception as exc:
-        logger.exception("Cannot register managed updater service")
-        return False, _tr('update_rollback.schedule_admin_update.2', p0=f'{exc}')
-    snapshot: PreparedUpdateSnapshot | None = None
-    try:
-        with update_operation_lock(root):
-            source_commit = _current_commit(root)
-            target_commit = _resolve_update_target(root, target)
-            target_commit, block_updates = _resolve_ordered_update_stage(
-                root,
-                update_mode=update_mode,
-                source_commit=source_commit,
-                target_commit=target_commit,
-                block_updates=block_updates,
-            )
-            _validate_update_strategy(
-                root,
-                source_commit=source_commit,
-                target_commit=target_commit,
-                strategy=strategy,
-            )
-            _check_web_permissions(root, target_commit)
-            snapshot = create_pre_update_snapshot(
-                update_mode=update_mode,
-                requested_target=target_commit,
-                actor=actor,
-                project_root=root,
-            )
-            unit = _stage_registered_service_request(
-                root,
-                snapshot.snapshot_id,
-                operation="update",
-                admin_id=admin_id,
-                target=target_commit,
-                strategy=strategy,
-                clean_untracked=bool(clean_untracked),
-                block_updates=bool(block_updates),
-                start_delay=2,
-            )
-            result = _run_command(
-                ["systemctl", "start", "--no-block", unit],
-                cwd=root,
-                timeout=30,
-            )
-            if result.returncode != 0:
-                output = (result.stdout + result.stderr).strip()
-                _discard_registered_service_request(root, snapshot.snapshot_id)
-                discard_prepared_snapshot(snapshot.snapshot_id, project_root=root)
-                return False, output or _tr('update_rollback.schedule_admin_update.3')
-    except Exception as exc:
-        logger.exception("Cannot schedule managed administrator update")
-        if snapshot is not None:
-            try:
-                _discard_registered_service_request(root, snapshot.snapshot_id)
-                discard_prepared_snapshot(snapshot.snapshot_id, project_root=root)
-            except Exception:
-                logger.exception("Cannot discard an unscheduled update snapshot")
-        return False, str(exc)
-    if snapshot is None:
-        return False, _tr('update_rollback.schedule_admin_update.4')
-    return True, snapshot.snapshot_id
+    raise UpdateRollbackError('Обновление доступно только из локальных файлов через install.sh')
 
 
 def schedule_admin_rollback(
@@ -2935,42 +2859,7 @@ def schedule_admin_rollback(
     project_root: str | Path | None = None,
     service_name: str = SERVICE_NAME,
 ) -> tuple[bool, str]:
-    """Start a rollback through the installed updater service template."""
-    root = _resolve_project_root(project_root)
-    point = get_rollback_point(
-        snapshot_id,
-        project_root=root,
-        verify_integrity=True,
-    )
-    try:
-        install_registered_updater_service(
-            project_root=root,
-            service_name=service_name,
-        )
-        unit = _stage_registered_service_request(
-            root,
-            point.snapshot_id,
-            operation="rollback",
-            admin_id=admin_id,
-            start_delay=2,
-        )
-        result = _run_command(
-            ["systemctl", "start", "--no-block", unit],
-            cwd=root,
-            timeout=30,
-        )
-        if result.returncode != 0:
-            output = (result.stdout + result.stderr).strip()
-            _discard_registered_service_request(root, point.snapshot_id)
-            return False, output or _tr('update_rollback.schedule_admin_rollback.1')
-    except Exception as exc:
-        logger.exception("Cannot schedule managed administrator rollback")
-        try:
-            _discard_registered_service_request(root, point.snapshot_id)
-        except Exception:
-            logger.exception("Cannot discard an unscheduled rollback request")
-        return False, str(exc)
-    return True, unit
+    raise UpdateRollbackError('Обновление доступно только из локальных файлов через install.sh')
 
 
 async def notify_pending_rollback_result(

@@ -124,21 +124,21 @@ def _archive(manifest, files):
     return output.getvalue()
 
 
-def build_base(root, runtime):
+def build_base(root, runtime, *, toolchain=None):
     """Compile only stock UI once on the release builder, without signing keys."""
     root, runtime = admin_directory(root), admin_directory(runtime)
     capabilities = _capabilities(root)
     base_hash, product_version = source_version(root)
     stage = local_path(runtime, 'staging/' + uuid.uuid4().hex, directory=True)
     declaration = compile_files(root, runtime, root / 'web', stage,
-                                build_id=BUILD_MARKER, instance_id=INSTANCE_MARKER)
+                                build_id=BUILD_MARKER, instance_id=INSTANCE_MARKER, toolchain=toolchain)
     if declaration['requirements']['modules']:
         raise ValueError('base UI compilation unexpectedly loaded customization')
     if source_version(root)[0] != base_hash:
         raise ValueError('frontend sources changed during base UI compilation')
     from web_tools.platform_assets import platform_version
     platform_id = platform_version(root)
-    compile_platform(root, stage)
+    compile_platform(root, stage, toolchain=toolchain)
     files = {'application/' + name: local_path(stage / 'files', name).read_bytes() for name in file_inventory(stage / 'files')}
     files.update({'platform/' + name: local_path(stage / 'platform', name).read_bytes()
                   for name in file_inventory(stage / 'platform', required=('index.html', 'frame.html'))})
@@ -201,13 +201,14 @@ def install_base(root, runtime):
             'ownership': {'pages': [], 'components': [], 'navigation': 'base'}}
 
 
-def compile_platform(root, stage):
+def compile_platform(root, stage, *, toolchain=None):
     """Release-only build. Custom compilation never ships the system interface."""
-    node, npm = require_toolchain(root)
+    node, npm = toolchain or require_toolchain(root)
     web = root / 'web'
     config = {'extends': str(web / 'tsconfig.json'), 'compilerOptions': {'types': []},
-              'include': [str(web / 'node_modules/vite/client.d.ts'), str(web / 'platform/**/*.ts'), str(web / 'platform/**/*.tsx')],
-              'exclude': [str(web / 'platform/app-entry.tsx')]}
+              'include': [(web / 'node_modules/vite/client.d.ts').as_posix(),
+                          (web / 'platform/**/*.ts').as_posix(), (web / 'platform/**/*.tsx').as_posix()],
+              'exclude': [(web / 'platform/app-entry.tsx').as_posix()]}
     atomic_write(stage / 'platform-tsconfig.json', canonical(config))
     env = {**os.environ, 'YADRENO_PLATFORM_OUT': str(stage / 'platform'),
            'YADRENO_PLATFORM_BASE': '/ui/platform/' + PLATFORM_MARKER + '/',

@@ -9,7 +9,6 @@ from .admin_groups import *
 from .admin_broadcast import *
 from .admin_users import *
 from .admin_settings import *
-from .admin_yadreno import *
 from .admin_promotions import *
 
 __all__ = [
@@ -106,11 +105,6 @@ __all__ = [
     'referral_main_kb',
     'referral_level_kb',
     'referral_back_kb',
-    'yadreno_admin_no_key_kb',
-    'yadreno_admin_chat_kb',
-    'yadreno_admin_agent_kb',
-    'yadreno_admin_request_error_kb',
-    'yadreno_admin_cancel_key_kb',
     'promocodes_list_kb',
     'promocode_detail_kb',
     'coupons_menu_kb',

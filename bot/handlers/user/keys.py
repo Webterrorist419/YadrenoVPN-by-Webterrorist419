@@ -447,14 +447,14 @@ async def key_details_handler(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith('key_show:'))
 async def key_show_handler(callback: CallbackQuery):
-    """Show the subscription URL and QR code."""
+    """Resolve an older or retry button to the owner's subscription URL."""
     from database.requests import get_key_details_for_user
-    from bot.utils.key_sender import build_key_delivery_target, send_key_with_qr
     key_id = int(callback.data.split(':')[1])
     telegram_id = callback.from_user.id
     key = get_key_details_for_user(key_id, telegram_id)
     if not key:
         await _render_key_action_page(callback, 'key_not_found')
+        await callback.answer()
         return
     if not all((key.get('server_id'), key.get('panel_email'), key.get('sub_id'))):
         from bot.utils.page_renderer import render_page
@@ -462,13 +462,23 @@ async def key_show_handler(callback: CallbackQuery):
         await render_page(callback, page_key='key_show_unconfigured')
         await callback.answer()
         return
-    delivery_target = callback
-    try:
-        status_message = await _render_key_action_page(callback, 'key_progress', key=key)
-        delivery_target = build_key_delivery_target(callback, status_message)
-    except Exception:
-        pass
-    await send_key_with_qr(delivery_target, key)
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from bot.services.vpn_api import get_subscription_url_for_key
+    from bot.utils.subscription_links import safe_subscription_url
+    from bot.utils.key_pages import build_key_page_context
+    from bot.utils.page_renderer import get_page_data
+    from bot.utils.placeholders import apply_page_placeholders
+    url = safe_subscription_url(await get_subscription_url_for_key(key))
+    if not url:
+        await _render_key_action_page(callback, 'key_operation_failed', key=key, force_new=True)
+        await callback.answer()
+        return
+    page = get_page_data('key_details')
+    label = next(button['label'] for button in page['buttons'] if button['id'] == 'btn_key_show_subscription')
+    label = apply_page_placeholders(label, context=build_key_page_context(key), mode='button_label')
+    await callback.message.answer(label, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=label, url=url),
+    ]]))
     await callback.answer()
 
 

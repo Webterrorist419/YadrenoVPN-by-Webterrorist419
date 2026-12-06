@@ -25,7 +25,7 @@ from aiogram import Bot
 from aiogram.types import BufferedInputFile, ReplyKeyboardRemove
 
 from backup_io import copy_stream, write_zip_file
-from config import ADMIN_IDS, GITHUB_REPO_URL
+from config import ADMIN_IDS
 from database.requests import (
     get_all_servers, get_users_stats, get_keys_stats,
     get_daily_payments_stats, get_new_users_count_today,
@@ -47,8 +47,6 @@ from bot.services.panel_sync import (
 )
 from bot.services.panel_sync_coordinator import panel_sync_coordinator
 from bot.services.update_rollback import cleanup_pre_update_snapshots
-from bot.utils.git_utils import check_for_updates
-from bot.utils.update_block import is_update_blocked, get_blocked_message, try_unblock
 from bot.utils.delivery import is_bot_blocked_error
 from bot.utils.text import escape_html
 from bot.keyboards.admin_backups import backup_document_kb
@@ -917,130 +915,8 @@ async def run_daily_tasks(bot: Bot) -> None:
             await asyncio.sleep(3600)
 
 
-async def check_and_notify_updates(bot: Bot) -> None:
-    """
-    Checks for updates and notifies administrators if there are any.
-    
-    Args:
-        bot: Bot instance
-    """
-    if not is_update_notifications_enabled():
-        logger.info("🔕 Уведомления о новых версиях отключены, фоновая проверка пропущена")
-        return
-
-    logger.info("🔍 Ежедневная проверка обновлений...")
-    
-    # Checking if GitHub URL is configured
-    if not GITHUB_REPO_URL:
-        logger.warning("GitHub URL не настроен, пропускаем проверку обновлений")
-        return
-
-    # Checking the unlock conditions
-    try_unblock()
-
-    if is_update_blocked():
-        logger.info("🔒 Обновления заблокированы, отправляем уведомление")
-        msg = get_blocked_message()
-        # OK button to close the notification
-        builder = InlineKeyboardBuilder()
-        builder.row(InlineKeyboardButton(text="✅ OK", callback_data="dismiss_msg"))
-        kb = builder.as_markup()
-        for admin_id in ADMIN_IDS:
-            try:
-                await bot.send_message(
-                    chat_id=admin_id,
-                    text=msg,
-                    reply_markup=kb,
-                    parse_mode="HTML"
-                )
-            except Exception as e:
-                logger.warning(f"Не удалось отправить уведомление о блокировке админу {admin_id}: {e}")
-        return
-        
-    try:
-        # Checking for updates
-        success, commits_behind, log_text, has_blocking, blocking_commit, is_beta_only = check_for_updates()
-        
-        if success and commits_behind > 0:
-            if is_beta_only:
-                logger.info(f"📦 Найдено {commits_behind} новых коммитов, но все они бета-версии (начинаются с '?'). Уведомление не отправляется.")
-                return
-                
-            logger.info(f"📦 Найдено {commits_behind} новых коммитов")
-            
-            # Update button (same callback_data as in the admin panel)
-            builder = InlineKeyboardBuilder()
-            builder.row(
-                InlineKeyboardButton(
-                    text=_tr('scheduler.check_and_notify_updates.1'),
-                    callback_data="admin_update_bot"
-                )
-            )
-            
-            kb = builder.as_markup()
-            
-            # Generating the notification text
-            notify_text = _tr('scheduler.check_and_notify_updates.2', p0=f'{log_text}')
-            
-            # Sending notifications to admins
-            for admin_id in ADMIN_IDS:
-                try:
-                    await bot.send_message(
-                        chat_id=admin_id,
-                        text=notify_text,
-                        reply_markup=kb,
-                        parse_mode="HTML"
-                    )
-                except Exception as e:
-                    logger.warning(f"Не удалось отправить уведомление об обновлении админу {admin_id}: {e}")
-        else:
-            logger.info("✅ Обновлений не найдено")
-            
-    except Exception as e:
-        logger.error(f"Ошибка при проверке обновлений: {e}")
 
 
-async def run_update_check_scheduler(bot: Bot) -> None:
-    """
-    Background task for checking updates daily.
-    
-    Schedule:
-    - 12:00 — Checking for updates
-    
-    Args:
-        bot: Bot instance
-    """
-    logger.info("🕐 Планировщик обновлений запущен")
-    
-    while True:
-        try:
-            # Read the time from the settings or use the default 12:00
-            time_str = get_setting('update_check_time', '12:00')
-            try:
-                target_hour, target_minute = map(int, time_str.split(':'))
-            except Exception as e:
-                logger.error(f"Некорректный формат настройки update_check_time '{time_str}': {e}. Используем 12:00")
-                target_hour, target_minute = 12, 0
-
-            # We wait until the specified time
-            seconds_to_wait = get_seconds_until(target_hour, target_minute)
-            logger.info(f"Следующая проверка обновлений ({time_str}) через {seconds_to_wait // 3600}ч {(seconds_to_wait % 3600) // 60}м")
-            
-            await asyncio.sleep(seconds_to_wait)
-            
-            # Checking for updates
-            await check_and_notify_updates(bot)
-            
-            # We wait 5 minutes so as not to start again
-            await asyncio.sleep(300)
-            
-        except asyncio.CancelledError:
-            logger.info("Планировщик обновлений остановлен")
-            break
-        except Exception as e:
-            logger.error(f"Ошибка в планировщике обновлений: {e}")
-            # We wait an hour and try again
-            await asyncio.sleep(3600)
 
 
 # ============================================================================

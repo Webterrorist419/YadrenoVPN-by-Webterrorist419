@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import signal
 from pathlib import Path
 from typing import Any
@@ -62,8 +63,6 @@ async def initialize_core() -> None:
     from bot.utils.user_ui_texts import load_user_ui_text_cache
     from bot.utils.page_renderer import validate_required_user_pages
     from bot.utils.telegram_links import load_telegram_link_domain
-    from bot.utils.update_block import try_unblock
-    from bot.services.yadreno_admin_core_guard import recover_core_guards_on_startup
     from bot.utils.custom_extensions import load_custom_extensions
 
     run_migrations()
@@ -72,8 +71,6 @@ async def initialize_core() -> None:
     load_user_ui_text_cache()
     validate_required_user_pages()
     load_telegram_link_domain()
-    try_unblock()
-    await recover_core_guards_on_startup()
     result = load_custom_extensions()
     if result.skipped:
         logger.info('Custom extensions skipped: %s', result.reason)
@@ -81,59 +78,27 @@ async def initialize_core() -> None:
         logger.info('Custom extensions loaded=%s failed=%s', len(result.loaded), len(result.failed))
 
 
-async def accept_managed_update() -> None:
-    from bot.services.update_rollback import (
-        acknowledge_pending_update, pending_update_health_exists,
-        wait_for_pending_update_acceptance,
-    )
-
-    pending = pending_update_health_exists()
-    acknowledged = acknowledge_pending_update()
-    if pending and not acknowledged:
-        raise RuntimeError('Pending update health record could not be acknowledged')
-    if acknowledged:
-        accepted = await wait_for_pending_update_acceptance()
-        if not accepted:
-            raise RuntimeError('Update worker did not release the initialized runtime')
 
 
 def start_background_tasks(bot: Any) -> list[asyncio.Task]:
-    from bot.services.scheduler import run_daily_tasks, run_update_check_scheduler, run_traffic_sync_scheduler
+    from bot.services.scheduler import run_daily_tasks, run_traffic_sync_scheduler
     from bot.services.payment_auto_check import run_payment_auto_check_scheduler
     from core.bot_profile import run_profile_refresh
 
     readiness.require_active()
     return [asyncio.create_task(worker(bot), name=worker.__name__) for worker in (
-        run_daily_tasks, run_update_check_scheduler,
+        run_daily_tasks,
         run_traffic_sync_scheduler, run_payment_auto_check_scheduler, run_profile_refresh,
     )]
 
 
 async def deliver_startup_notifications(bot: Any) -> None:
     """Telegram delivery/recovery cannot hold the core activation acknowledgement."""
-    from bot.services.update_rollback import notify_pending_rollback_result, notify_pending_update_result
     from bot.services.backup_restore_worker import notify_pending_backup_restore_result
-    from bot.services.yadreno_admin import recover_active_dialogs_on_startup
-    from bot.utils.update_block import is_update_blocked, get_blocked_message
-
-    for operation in (notify_pending_rollback_result, notify_pending_update_result,
-                      notify_pending_backup_restore_result, recover_active_dialogs_on_startup):
-        try:
-            await operation(bot)
-        except Exception:
-            logger.exception('Startup Telegram notification failed: %s', operation.__name__)
-    if is_update_blocked():
-        from config import ADMIN_IDS
-        from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text='✅ OK', callback_data='dismiss_msg'),
-        ]])
-        for admin_id in ADMIN_IDS:
-            try:
-                await bot.send_message(admin_id, get_blocked_message(), reply_markup=keyboard, parse_mode='HTML')
-            except Exception:
-                logger.exception('Cannot deliver blocked-update notice')
+    try:
+        await notify_pending_backup_restore_result(bot)
+    except Exception:
+        logger.exception('Backup restore startup notification failed')
 
 
 class Application:
@@ -198,10 +163,12 @@ class Application:
                 logger.exception('Cannot start legacy custom payment webhook server')
             self.bot.custom_payment_webhook_server = self.webhook_server
             self.web_server = await start_web_server()
-            await accept_managed_update()
             from bot.utils.admin_monitoring_view import start_monitoring_views
             start_monitoring_views()
             readiness.activate()
+            marker = os.environ.get('YADRENO_READY_FILE')
+            if marker:
+                Path(marker).write_text(str(os.getpid()), encoding='ascii')
             if not get_web_setup_error():
                 prepare_web_setup(finish_verified=True)
             from runtime.delivery import set_bot
@@ -210,15 +177,14 @@ class Application:
             self.tasks.extend(self.bot.background_tasks)
             self.bot.pending_update_result_task = asyncio.create_task(deliver_startup_notifications(self.bot))
             self.tasks.append(self.bot.pending_update_result_task)
-            # Older installed updaters cannot call a newly introduced hook.
-            # Provision only after accepting the runtime; serving never waits.
-            from web_tools.toolchain import prepare_after_start
-            self.tasks.append(asyncio.create_task(prepare_after_start(), name='web_compiler_preparation'))
         except BaseException:
             await self.stop()
             raise
 
     async def stop(self) -> None:
+        marker = os.environ.get('YADRENO_READY_FILE')
+        if marker:
+            Path(marker).unlink(missing_ok=True)
         if not self._owns_gate:
             self.owner.release()
             return

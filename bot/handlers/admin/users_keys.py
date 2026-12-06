@@ -150,6 +150,9 @@ async def show_key_view(callback: CallbackQuery, state: FSMContext):
     else:
         text += _tr('users_keys.show_key_view.18')
     user_telegram_id = account_selector(key)
+    from bot.services.vpn_api import get_subscription_url_for_key
+    from bot.utils.subscription_links import safe_subscription_url
+    subscription_url = safe_subscription_url(await get_subscription_url_for_key(key)) if _can_show_key_subscription(key) else None
     await safe_edit_or_send(
         callback.message,
         text,
@@ -157,6 +160,7 @@ async def show_key_view(callback: CallbackQuery, state: FSMContext):
             key_id,
             user_telegram_id,
             show_subscription=_can_show_key_subscription(key),
+            subscription_url=subscription_url,
         ),
     )
     await callback.answer()
@@ -164,7 +168,7 @@ async def show_key_view(callback: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data.startswith('admin_key_show:'))
 async def show_key_subscription(callback: CallbackQuery, state: FSMContext):
-    """Show the selected user's subscription through the common QR delivery."""
+    """Resolve an older or retry button to the selected user's subscription URL."""
     if not is_admin(callback.from_user.id):
         await callback.answer(_tr('broadcast.show_broadcast_menu.1'), show_alert=True)
         return
@@ -175,7 +179,6 @@ async def show_key_subscription(callback: CallbackQuery, state: FSMContext):
         return
 
     from database.requests import get_key_details_for_user, get_key_details_for_account
-    from bot.utils.key_sender import send_key_with_qr
 
     selected_key = get_vpn_key_by_id(key_id)
     key = (
@@ -196,7 +199,17 @@ async def show_key_subscription(callback: CallbackQuery, state: FSMContext):
     await state.set_state(AdminStates.key_view)
     await state.update_data(current_key_id=key_id)
     await callback.answer()
-    await send_key_with_qr(callback, key, admin_return_key_id=key_id)
+    from bot.services.vpn_api import get_subscription_url_for_key
+    from bot.utils.subscription_links import safe_subscription_url
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    url = safe_subscription_url(await get_subscription_url_for_key(key))
+    if url:
+        await callback.message.answer('Подписка пользователя', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text='🔗 Открыть подписку', url=url),
+        ]]))
+    else:
+        await callback.message.answer('Не удалось получить ссылку подписки. Попробуйте позже.')
+
 
 
 @router.callback_query(F.data.startswith('admin_key_extend:'))
@@ -590,6 +603,13 @@ async def _confirm_add_key_locked(
     if user is None or int(user['id']) != user_id:
         await callback.answer(_tr('users_keys.start_add_key.1'), show_alert=True)
         return
+    from database.requests import reserve_server_slot, release_server_slot, ServerCapacityError
+    reservation = f'admin:{user_id}:{server_id}'
+    try:
+        reserve_server_slot(server_id, user_id, reservation)
+    except ServerCapacityError as error:
+        await callback.answer(str(error), show_alert=True)
+        return
     email = generate_unique_email(user)
     traffic_limit_bytes = traffic_gb * 1024 ** 3
     panel_client = None
@@ -631,6 +651,7 @@ async def _confirm_add_key_locked(
             traffic_limit_override=traffic_limit_bytes,
             max_ips_override=devices,
         )
+        release_server_slot(server_id, reservation)
         if not provisioned.complete:
             from bot.services.vpn_api import sync_key_to_panel_state
 
@@ -653,17 +674,23 @@ async def _confirm_add_key_locked(
     except VPNAPIError as e:
         if panel_client is not None and key_id is None:
             try:
-                await panel_client.delete_client(email)
+                if await panel_client.delete_client(email):
+                    release_server_slot(server_id, reservation)
             except Exception:
                 logger.exception('Could not clean failed admin key candidate email=%s', email)
+        if panel_client is None:
+            release_server_slot(server_id, reservation)
         logger.error(f'Ошибка создания ключа: {e}')
         await callback.answer(admin_panel_error(e, server), show_alert=True)
     except Exception as e:
         if panel_client is not None and key_id is None:
             try:
-                await panel_client.delete_client(email)
+                if await panel_client.delete_client(email):
+                    release_server_slot(server_id, reservation)
             except Exception:
                 logger.exception('Could not clean failed admin key candidate email=%s', email)
+        if panel_client is None:
+            release_server_slot(server_id, reservation)
         logger.exception('Unexpected admin key creation error: %s', e)
         await callback.answer(_tr('users_keys.confirm_add_key_locked.5'), show_alert=True)
 

@@ -1,12 +1,14 @@
 """Recoverable candidate-first replacement shared by authenticated adapters."""
 from core.results import CoreError
 from database import requests as db
+from bot.services.server_capacity import capacity_guard
 
 
 def _binding(key):
     return {'server_id': key.get('server_id'), 'email': key.get('panel_email'), 'sub_id': key.get('sub_id')}
 
 
+@capacity_guard
 async def replace_key(account, operation, key):
     from bot.services import vpn_api
     from bot.utils.panel_email import generate_unique_panel_email, is_managed_key

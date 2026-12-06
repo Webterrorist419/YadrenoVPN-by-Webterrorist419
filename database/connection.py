@@ -4,6 +4,7 @@ SQLite database connection module.
 Provides a context manager for secure work with the database.
 """
 import sqlite3
+import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -17,7 +18,7 @@ except ModuleNotFoundError as e:
     config = None
 
 # Path to database file
-DB_PATH = Path(__file__).parent / "vpn_bot.db"
+DB_PATH = Path(os.environ.get('YADRENO_DATABASE_PATH', Path(__file__).parent / 'vpn_bot.db'))
 
 DEFAULT_SQLITE_JOURNAL_MODE = "WAL"
 DEFAULT_SQLITE_SYNCHRONOUS = "NORMAL"

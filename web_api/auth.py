@@ -11,7 +11,7 @@ from aiohttp import web
 from core import auth
 from core.context import bind_account_context
 from core.results import CoreError
-from bot.services import yadreno_admin_web_diagnostics as editor_diagnostics
+from bot.services import web_diagnostics as editor_diagnostics
 
 logger = logging.getLogger(__name__)
 SESSION_COOKIE = '__Host-yadreno_session'

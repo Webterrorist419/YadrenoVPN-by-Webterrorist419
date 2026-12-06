@@ -6,7 +6,7 @@ import json
 from collections import Counter
 from typing import Any
 
-from bot.services.yadreno_admin_page_validation import (
+from bot.services.page_validation import (
     _PAGE_BUTTON_FIELDS, _PAGE_BUTTON_COLORS, _PAGE_BUTTON_ACTION_TYPES,
     _PAGE_CREATE_MAX_BUTTONS, _PAGE_CREATE_MAX_BUTTONS_PER_ROW,
     _normalize_page_create_buttons, _validate_page_button_action,

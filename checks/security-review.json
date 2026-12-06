@@ -1,0 +1,24 @@
+{
+  "scanner": "Bandit 1.9.4",
+  "scope": "bot, core, database, runtime, web_api, web_tools, deploy, main.py, backup_io.py",
+  "severity": {
+    "LOW": 105,
+    "MEDIUM": 107
+  },
+  "medium_rules": {
+    "B102": 1,
+    "B310": 4,
+    "B608": 90,
+    "B108": 7,
+    "B104": 5
+  },
+  "review": "No HIGH severity scanner results. MEDIUM results include internal dynamic SQL builders, trusted local extension execution, constant HTTP endpoints and existing compiler/setup code. This is a static review, not proof that the original application has no vulnerabilities.",
+  "fixed": [
+    "VPN panel TLS certificate verification enabled",
+    "Remote YadrenoAdmin integration and editor removed",
+    "Bot-driven code updates and network update checks removed",
+    "Per-instance unprivileged services with read-only product code",
+    "Validated local source copy, instance names, domains, certificate ownership and rollback",
+    "Owned subscription URLs are validated before URL button rendering"
+  ]
+}

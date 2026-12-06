@@ -13,7 +13,7 @@ SETTINGS_KEY = web.AppKey('web_settings', WebSettings)
 @web.middleware
 async def activation_middleware(request: web.Request, handler):
     if request.path != '/health' and not is_active():
-        from bot.services import yadreno_admin_web_diagnostics as diagnostics
+        from bot.services import web_diagnostics as diagnostics
         from core.results import CoreError
         error = CoreError('temporarily_unavailable', retryable=True)
         operation = diagnostics.route_operation(request.path)
@@ -56,8 +56,6 @@ def create_app(settings: WebSettings | None = None, *, ui_runtime=None) -> web.A
     add_client_import_routes(app)
     from web_api.ui import add_routes as add_ui_routes
     add_ui_routes(app)
-    from web_api.editor import add_routes as add_editor_routes
-    add_editor_routes(app)
     from web_api.ui_publications import add_routes as add_ui_publication_routes
     add_ui_publication_routes(app, ui_runtime)
     return app

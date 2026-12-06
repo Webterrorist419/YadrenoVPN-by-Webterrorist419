@@ -13,27 +13,13 @@ import { ru } from '../i18n/ru';
 import { useAction, useApp, useBack, useResource } from '../runtime/context';
 import { clients } from '../runtime/environment';
 import { date, subscriptionView } from '../runtime/format';
-import { remember, stored } from '../runtime/storage';
 import { NativeConnection } from '../components/NativeConnection';
 import { SubscriptionHosts } from '../components/SubscriptionHosts';
-import { ClientPicker } from '../components/ClientPicker';
 import { SubscriptionPicker } from '../components/SubscriptionPicker';
 import { SubscriptionMetrics } from '../components/SubscriptionMetrics';
 import { selectedSubscriptionId, useSelectedSubscription } from '../runtime/selected-subscription';
 
-// The opaque preview cannot use browser storage. Keep only its client choice
-// for this frame's lifetime, including navigation and presentation changes.
-let previewClientId = clients[0].id;
-
-function useClientChoice() {
-  const { session, preview } = useApp();
-  const key = `${session?.account_id}.client`;
-  const [id, setId] = useState(() => preview ? previewClientId : stored(key, clients[0].id));
-  return { client: clients.find(value => value.id === id) ?? clients[0], select: (value: string) => {
-    setId(value);
-    if (preview) previewClientId = value; else remember(key, value);
-  } };
-}
+const client = clients[0];
 
 function useClientImport(client: (typeof clients)[number], id: string | number | null) {
   const { api, environment, session, revision } = useApp();
@@ -72,10 +58,9 @@ function HomeAccountContent() {
   const { navigate, bootstrap, environment } = useApp();
   const state = useSelectedSubscription();
   const { selected } = state;
-  const { client, select } = useClientChoice();
   const canConnect = selected?.access_status === 'ready' && selected.state !== 'disabled';
   const clientImport = useClientImport(client, canConnect && !environment.native ? selected.id : null);
-  const [choose, setChoose] = useState(false), [chooseSubscription, setChooseSubscription] = useState(false);
+  const [chooseSubscription, setChooseSubscription] = useState(false);
   const empty = { id: '', name: '', plan: '', state: 'active' as const, expires: t.unknown, remaining: t.unknown, traffic: null, trafficPercent: null, devices: null };
   if (environment.native && selected) return <><PageHeading title={t.subscriptions} /><section className="panel form-panel"><h2>{selected.name || selected.tariff_name}</h2><p>{subscriptionView(selected).expires}</p><Button onClick={() => navigate('connect/' + selected.id)}>{_tr("NativeConnection.14")}</Button><Button tone="secondary" onClick={() => navigate('subscriptions')}>{t.subscriptions}</Button></section></>;
   if (state.error) return <Failure error={state.error} retry={state.retry} />;
@@ -84,13 +69,12 @@ function HomeAccountContent() {
     onDetails={() => navigate('subscription/' + selected?.id)}
     onDevices={selected?.devices_available ? () => navigate('devices/' + selected.id) : undefined}
     canConnect={canConnect}
-    onConnect={() => void clientImport.add()} onGuide={() => navigate('connect/' + selected?.id)} onClient={() => setChoose(true)}
+    onConnect={() => void clientImport.add()} onGuide={() => navigate('connect/' + selected?.id)}
     onRenew={() => navigate('renewal/' + selected?.id)} onBuy={() => navigate('purchase')} onTrial={() => navigate('trials')} onRetry={state.retry}
     trialAvailable={bootstrap.features.trial} renewAvailable={selected?.actions['key.renew.start']?.allowed ?? false}
     connecting={clientImport.busy || canConnect && !clientImport.access.data} connectLabel={client.scheme ? undefined : ru.copyForClient(client.name)} />
     <Failure error={clientImport.access.error} retry={clientImport.access.retry} />
     <Failure error={clientImport.error} />{clientImport.notice && <p role="status" className="notice">{clientImport.notice}</p>}
-    {choose && <ClientPicker selected={client.id} onSelect={id => { select(id); if (selected) navigate('connect/' + selected.id); }} onClose={() => setChoose(false)} />}
     {chooseSubscription && <SubscriptionPicker selected={selected?.id} onSelect={state.select} onClose={() => setChooseSubscription(false)} />}
   </>;
 }
@@ -156,18 +140,15 @@ export function Connection() {
   const back = useBack();
   const { api, param, environment } = useApp();
   const subscription = useResource<Subscription>('/subscriptions/' + encodeURIComponent(param));
-  const { client, select } = useClientChoice();
   const clientImport = useClientImport(client, environment.native ? null : param);
-  const [choose, setChoose] = useState(false);
   if (environment.native) return <><PageHeading title={t.connect} back={back} /><NativeConnection bridge={environment.native} importProfile={async () => {
     const fresh = await api.request<{ url: string }>('/subscriptions/' + encodeURIComponent(param) + '/access');
     await environment.importSubscription('native', fresh.url);
   }} /></>;
   return <Resource state={subscription}>{item => <><Resource state={clientImport.access}>{value => <Connect subscription={subscriptionView(item)} client={client} accessUrl={value.url}
-    onBack={back} onClient={() => setChoose(true)} canImport={Boolean(client.scheme)} importing={clientImport.busy}
+    onBack={back} canImport={Boolean(client.scheme)} importing={clientImport.busy}
     onOpen={() => void clientImport.add()} onInstall={url => environment.openLink(url ?? client.install)} copy={environment.copy} />}</Resource>
     <Failure error={clientImport.error} />
-    {choose && <ClientPicker selected={client.id} onSelect={select} onClose={() => setChoose(false)} />}
   </>}</Resource>;
 }
 

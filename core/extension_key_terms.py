@@ -44,6 +44,9 @@ def resolve_terms(selection):
 def select_server(tariff, server_id=None):
     """Resolve automatic provisioning before any key or financial effect exists."""
     servers = db.get_active_servers_by_group(tariff['group_id'])
+    from core.context import get_account_context
+    account = get_account_context()
+    servers = db.filter_available_servers(servers, user_id=account.account_id if account else None)
     if server_id is not None:
         integer(server_id, 'server_id', minimum=1, maximum=2**63 - 1)
         if not any(server['id'] == server_id for server in servers):

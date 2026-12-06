@@ -67,7 +67,13 @@ def _tariff_payment_target_allowed(
     ):
         return False
     if vpn_key_id is None:
-        return True
+        from .db_server_capacity import _users
+        groups = conn.execute('SELECT COUNT(*) FROM tariff_groups').fetchone()[0]
+        servers = conn.execute('SELECT * FROM servers WHERE is_active=1').fetchall() if groups <= 1 else conn.execute(
+            'SELECT s.* FROM servers s JOIN server_groups sg ON sg.server_id=s.id WHERE s.is_active=1 AND sg.group_id=?',
+            (tariff['group_id'],)).fetchall()
+        return any(not server['max_users'] or user_id in (users := _users(conn, server['id']))
+                   or len(users) < server['max_users'] for server in servers)
     key = conn.execute(
         """
         SELECT vk.user_id, vk.tariff_id, vk.server_id,

@@ -116,7 +116,7 @@ def stock_web_button_position():
 
 def enable_web_cabinet_button():
     """Installation completion can reveal the owned button without resetting a custom layout."""
-    from bot.services.yadreno_admin_page_patch import PagePatch
+    from bot.services.page_patch import PagePatch
     from database.web_ui_defaults import WEB_CABINET_BUTTON_ID
     from runtime.readiness import require_active
     require_active()

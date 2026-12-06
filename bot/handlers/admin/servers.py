@@ -72,6 +72,50 @@ from bot.utils.admin_monitoring_view import monitoring_turn, show_monitoring_scr
 router = Router()
 
 
+@router.callback_query(F.data.startswith('admin_server_capacity:'))
+async def edit_server_capacity(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await callback.answer('Нет доступа', show_alert=True)
+        return
+    raw_id = callback.data.split(':', 1)[1]
+    if not raw_id.isdecimal() or not get_server_by_id(int(raw_id)):
+        await callback.answer('Сервер не найден', show_alert=True)
+        return
+    from database.requests import server_capacity
+    server_id = int(raw_id)
+    capacity = server_capacity(server_id)
+    await state.set_state(AdminStates.server_user_limit)
+    await state.update_data(capacity_server_id=server_id)
+    limit = capacity['limit'] or 'без ограничений'
+    await safe_edit_or_send(callback.message,
+        f"⚖️ Лимит: {limit}\nЗанято пользователей: {capacity['users']}\n"
+        f"Незавершённых выдач: {capacity['pending']}\n\n"
+        'Введите новый лимит. 0 — без ограничений.\n'
+        'Считаются уникальные пользователи с неистёкшими подписками и резервами. '
+        'Повторная выдача существующему пользователю не занимает новое место.',
+        reply_markup=back_and_home_kb(f'admin_server_view:{server_id}'))
+    await callback.answer()
+
+
+@router.message(AdminStates.server_user_limit, ~F.text.startswith('/'))
+async def save_server_capacity(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    value = (message.text or '').strip()
+    if not value.isascii() or not value.isdecimal() or len(value) > 8 or int(value) > 10000000:
+        await message.answer('Введите целое число от 0 до 10000000.')
+        return
+    from database.requests import set_server_user_limit
+    server_id = (await state.get_data()).get('capacity_server_id')
+    if not server_id or not set_server_user_limit(server_id, int(value)):
+        await message.answer('Сервер не найден.')
+        await state.clear()
+        return
+    await state.clear()
+    await message.answer('Лимит сохранён. Заполненный сервер скрывается при новом выборе.',
+                         reply_markup=back_and_home_kb(f'admin_server_view:{server_id}'))
+
+
 # ============================================================================
 # AUXILIARY FUNCTIONS
 # ============================================================================
@@ -148,6 +192,10 @@ def build_server_view(snapshot):
         _tr('servers.build_server_view.18'),
         _tr('servers.build_server_view.19', p0=f'{status_emoji}', p1=f'{status_text}'),
     ])
+
+    from database.requests import server_capacity
+    capacity = server_capacity(server_id)
+    lines.append(f"⚖️ Пользователи: {capacity['users']} / {capacity['limit'] or '∞'} (резервы: {capacity['pending']})")
 
     if server['is_active']:
         entry = snapshot['servers'][0]

@@ -29,16 +29,10 @@ from bot.services.broadcast_editor import (
     get_broadcast_editor_state,
     save_broadcast_editor_stage,
 )
-from bot.services.yadreno_admin import (
-    YADRENO_ADMIN_BROADCAST_TOPIC_ID,
-    YadrenoAdminError,
-    start_new_chat,
-)
 from bot.states.admin_states import AdminStates
 from bot.utils.admin import is_admin
 from bot.utils.event_placeholders import render_event_message_text
 from bot.utils.text import escape_html, safe_edit_or_send
-from database.requests import get_yadreno_admin_api_key
 
 from .broadcast import is_broadcast_in_progress, render_broadcast_menu
 
@@ -83,24 +77,8 @@ async def _send_content_preview(
     await bot.send_message(chat_id=message.chat.id, text=rendered, parse_mode="HTML")
 
 
-async def _close_hub_editor_lane(telegram_id: int) -> None:
-    """Close the remote editor session without blocking local exit."""
-    api_key = get_yadreno_admin_api_key()
-    if not api_key:
-        return
-    try:
-        await start_new_chat(
-            telegram_id,
-            api_key,
-            topic_id=YADRENO_ADMIN_BROADCAST_TOPIC_ID,
-        )
-    except YadrenoAdminError as error:
-        logger.warning("Could not close broadcast editor hub lane: %s", error)
-
-
 async def _finish_exit(callback: CallbackQuery, state: FSMContext) -> None:
     telegram_id = callback.from_user.id
-    await _close_hub_editor_lane(telegram_id)
     await asyncio.to_thread(discard_broadcast_editor_stage, telegram_id)
     await state.set_state(AdminStates.broadcast_menu)
     await render_broadcast_menu(callback.message)

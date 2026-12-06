@@ -169,6 +169,7 @@ def key_view_kb(
     user_telegram_id: int,
     *,
     show_subscription: bool = False,
+    subscription_url: str | None = None,
 ) -> InlineKeyboardMarkup:
     """
     VPN key management keyboard.
@@ -177,12 +178,16 @@ def key_view_kb(
         key_id: Key ID
         user_telegram_id: Telegram owner ID (for return)
         show_subscription: Whether the current key can display its subscription
+        subscription_url: Direct panel URL, if currently available
     """
+    from bot.utils.subscription_links import safe_subscription_url
+
     builder = InlineKeyboardBuilder()
     if show_subscription:
+        url = safe_subscription_url(subscription_url)
         builder.row(InlineKeyboardButton(
             text=_tr('admin_users.key_view_kb.1'),
-            callback_data=f'admin_key_show:{key_id}',
+            **({'url': url} if url else {'callback_data': f'admin_key_show:{key_id}'}),
         ))
     builder.row(InlineKeyboardButton(text=_tr('admin_users.key_view_kb.2'), callback_data=f'admin_key_extend:{key_id}'))
     builder.row(InlineKeyboardButton(text=_tr('admin_users.key_view_kb.3'), callback_data=f'admin_key_reset_traffic:{key_id}'))

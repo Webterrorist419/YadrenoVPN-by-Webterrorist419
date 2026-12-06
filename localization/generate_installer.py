@@ -37,6 +37,8 @@ def main():
     args = parser.parse_args()
     path = ROOT / 'install.sh'
     source = path.read_text(encoding='utf-8')
+    if START not in source and 'deploy/manage.py' in source:
+        return  # The local manager has no embedded installer translations.
     start, end = source.index(START), source.index(END) + len(END)
     updated = source[:start] + generated() + source[end:]
     if args.check:

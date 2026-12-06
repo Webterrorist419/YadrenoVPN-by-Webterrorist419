@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qs
@@ -77,12 +78,14 @@ def is_custom_payment_webhook_server_enabled() -> bool:
 
 
 def get_custom_payment_webhook_host() -> str:
+    if os.environ.get('YADRENO_WEBHOOK_PORT'):
+        return '127.0.0.1'
     host = str(get_setting(WEBHOOKS_HOST_SETTING, DEFAULT_WEBHOOKS_HOST) or '').strip()
     return host or DEFAULT_WEBHOOKS_HOST
 
 
 def get_custom_payment_webhook_port() -> int:
-    raw = get_setting(WEBHOOKS_PORT_SETTING, str(DEFAULT_WEBHOOKS_PORT))
+    raw = os.environ.get('YADRENO_WEBHOOK_PORT') or get_setting(WEBHOOKS_PORT_SETTING, str(DEFAULT_WEBHOOKS_PORT))
     try:
         port = int(raw or DEFAULT_WEBHOOKS_PORT)
     except (TypeError, ValueError):
