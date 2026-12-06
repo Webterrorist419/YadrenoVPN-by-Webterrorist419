@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Download the private source snapshot and open its local installation menu."""
+"""Download the public source snapshot and open its local installation menu."""
 from __future__ import annotations
 
-import getpass
 import io
 import os
 from pathlib import Path, PurePosixPath
@@ -25,24 +24,17 @@ REQUIRED_FILES = ('install.sh', 'deploy/manage.py', 'main.py', 'requirements.txt
                   'config.py.example', 'database/migrations.py', 'locales/languages.json')
 
 
-def download_source(token: str) -> bytes:
+def download_source() -> bytes:
     request = urllib.request.Request(
-        f'https://api.github.com/repos/{REPOSITORY}/zipball/{REF}',
-        headers={'Accept': 'application/vnd.github+json',
-                 'X-GitHub-Api-Version': '2022-11-28',
-                 'User-Agent': 'YadrenoVPN-private-installer'},
+        f'https://codeload.github.com/{REPOSITORY}/zip/refs/heads/{REF}',
+        headers={'User-Agent': 'YadrenoVPN-installer'},
     )
-    # GitHub redirects the archive to a signed codeload URL. Keep the token
-    # on the initial API request instead of forwarding it with the redirect.
-    request.add_unredirected_header('Authorization', 'Bearer ' + token)
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             content = response.read(MAX_DOWNLOAD_BYTES + 1)
     except urllib.error.HTTPError as error:
-        if error.code in (401, 403, 404):
-            raise RuntimeError('Нет доступа к приватному репозиторию. Проверьте токен '
-                               'и разрешение Contents: Read-only.') from None
-        raise RuntimeError(f'GitHub вернул ошибку HTTP {error.code}.') from None
+        raise RuntimeError(f'Не удалось скачать исходники: HTTP {error.code}. '
+                           'Проверьте доступность публичного репозитория.') from None
     except urllib.error.URLError:
         raise RuntimeError('Не удалось подключиться к GitHub. Проверьте соединение.') from None
     if len(content) > MAX_DOWNLOAD_BYTES:
@@ -99,18 +91,18 @@ def main(argv=None) -> int:
         raise RuntimeError('Запускайте установщик на Linux через sudo python3.')
     if sys.version_info < (3, 10):
         raise RuntimeError('Для установщика нужен Python 3.10 или новее.')
-    token = os.environ.pop(TOKEN_ENV, '') or getpass.getpass('GitHub token: ')
-    if not token.strip():
-        raise ValueError('Токен GitHub не введён.')
-    print(f'Загружаю приватный репозиторий {REPOSITORY}...', flush=True)
-    content = download_source(token.strip())
-    del token
+    # Discard credentials left by the former private-repository command.
+    os.environ.pop(TOKEN_ENV, None)
+    print(f'Загружаю исходники {REPOSITORY}...', flush=True)
+    content = download_source()
     with tempfile.TemporaryDirectory(prefix='yadrenovpn-source-') as folder:
         source = extract_source(content, Path(folder))
-        # python3 -c inherits the terminal, so input/getpass in the menu work.
-        # TOKEN_ENV was removed before starting any installer subprocess.
-        command = ['bash', str(source / 'install.sh'),
-                   *(sys.argv[1:] if argv is None else argv)]
+        arguments = list(sys.argv[1:] if argv is None else argv)
+        command = ['bash', str(source / 'install.sh'), *arguments]
+        if not arguments and not sys.stdin.isatty():
+            # Also keep the menu interactive when started with curl | bash.
+            with open('/dev/tty', 'r') as terminal:
+                return subprocess.run(command, stdin=terminal, check=False).returncode
         return subprocess.run(command, check=False).returncode
 
 

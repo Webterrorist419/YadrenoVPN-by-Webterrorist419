@@ -1,20 +1,20 @@
 # YadrenoVPN by Webterrorist419
 
-Приватная сборка на основе [plushkinv/YadrenoVPN](https://github.com/plushkinv/YadrenoVPN).
+Сборка на основе [plushkinv/YadrenoVPN](https://github.com/plushkinv/YadrenoVPN).
 
 В этой сборке код устанавливается и обновляется из локальной папки на сервере. Каждый экземпляр получает отдельного системного пользователя, службу systemd, базу, настройки и отдельные порты для веба и дополнительных платёжных вебхуков. Админка всех экземпляров — на русском; язык пользовательских страниц выбирается при установке.
 
 ## Установка
 
-### Запуск из приватного GitHub-репозитория
+### Установка одной командой
 
 На сервере Ubuntu/Debian с systemd и Python 3.10+ выполните одну команду:
 
 ```bash
-sudo python3 -c 'import getpass, os, urllib.request as u; os.environ["YADRENO_GITHUB_TOKEN"] = getpass.getpass("GitHub token: ").strip(); r = u.Request("https://api.github.com/repos/Webterrorist419/YadrenoVPN-by-Webterrorist419/contents/deploy/github_install.py?ref=main", headers={"Accept": "application/vnd.github.raw+json"}); r.add_unredirected_header("Authorization", "Bearer " + os.environ["YADRENO_GITHUB_TOKEN"]); exec(compile(u.urlopen(r, timeout=60).read(), "github_install.py", "exec"))'
+bash <(curl -fsSL https://raw.githubusercontent.com/Webterrorist419/YadrenoVPN-by-Webterrorist419/main/install.sh)
 ```
 
-Введите GitHub-токен с доступом к этому репозиторию. Для fine-grained token достаточно разрешения **Contents: Read-only**. Ввод скрыт; токен не сохраняется в файлы и удаляется из окружения перед запуском меню. Репозиторий остаётся приватным: обычная публичная ссылка `curl` без авторизации не даст доступ к коду.
+Репозиторий публичный: вход в GitHub и токены доступа не нужны. При запуске обычным пользователем установщик сам использует `sudo`; от root запускается напрямую. Если Python отсутствует, он устанавливается через APT.
 
 Команда скачает актуальные исходники и сразу откроет русское меню установки и управления. Папка загрузки временная и удаляется при выходе из меню; установленные экземпляры остаются в `/opt/yadrenovpn/`. Повторный запуск команды получает текущую версию ветки `main`, после чего в меню можно выбрать обновление экземпляра. Для системных зависимостей используйте соответствующий пункт меню.
 
