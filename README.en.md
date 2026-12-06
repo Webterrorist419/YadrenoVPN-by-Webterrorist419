@@ -1,6 +1,8 @@
 # YadrenoVPN by Webterrorist419
 
-A customized build based on [plushkinv/YadrenoVPN](https://github.com/plushkinv/YadrenoVPN).
+**The original YadrenoVPN was created by [plushkin](https://github.com/plushkinv).**
+
+This repository contains Webterrorist419's customized build based on the original [plushkinv/YadrenoVPN](https://github.com/plushkinv/YadrenoVPN) project.
 
 See [the Russian installation and operations guide](README.MD) for this modified build.
 

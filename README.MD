@@ -1,6 +1,8 @@
 # YadrenoVPN by Webterrorist419
 
-Сборка на основе [plushkinv/YadrenoVPN](https://github.com/plushkinv/YadrenoVPN).
+**Автор оригинального YadrenoVPN — [plushkin](https://github.com/plushkinv).**
+
+Это доработанная сборка Webterrorist419 на основе оригинального проекта [plushkinv/YadrenoVPN](https://github.com/plushkinv/YadrenoVPN).
 
 В этой сборке код устанавливается и обновляется из локальной папки на сервере. Каждый экземпляр получает отдельного системного пользователя, службу systemd, базу, настройки и отдельные порты для веба и дополнительных платёжных вебхуков. Админка всех экземпляров — на русском; язык пользовательских страниц выбирается при установке.
 
