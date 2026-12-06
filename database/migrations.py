@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 # The preceding blocking release guarantees this schema before an upgrade.
 INITIAL_VERSION = 134
-LATEST_VERSION = 135
+LATEST_VERSION = 136
 
 
 DEFAULT_BROADCAST_STYLE_PROFILE = {
@@ -2180,7 +2180,14 @@ def migration_135(conn):
     conn.execute("UPDATE settings SET value='0' WHERE key='update_notifications_enabled'")
 
 
-MIGRATIONS = {135: migration_135}
+def migration_136(conn):
+    if not conn.in_transaction:
+        conn.execute('BEGIN IMMEDIATE')
+    conn.execute('ALTER TABLE tariffs ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0 CHECK(is_deleted IN (0, 1))')
+    conn.execute('ALTER TABLE users ADD COLUMN deletion_pending INTEGER NOT NULL DEFAULT 0 CHECK(deletion_pending IN (0, 1))')
+
+
+MIGRATIONS = {135: migration_135, 136: migration_136}
 
 
 def _assert_migration_database_integrity(

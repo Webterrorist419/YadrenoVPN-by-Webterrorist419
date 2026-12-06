@@ -67,10 +67,18 @@ def tariff_view_kb(tariff_id: int, is_active: bool, show_group_button: bool=Fals
     else:
         toggle_text = _tr('admin_tariffs.tariff_view_kb.3')
     builder.row(InlineKeyboardButton(text=toggle_text, callback_data=f'admin_tariff_toggle:{tariff_id}'))
+    builder.row(InlineKeyboardButton(text='🗑 Удалить тариф', callback_data=f'admin_tariff_delete:{tariff_id}'))
     if show_group_button:
         builder.row(InlineKeyboardButton(text=_tr('admin_tariffs.tariff_view_kb.4'), callback_data=f'admin_tariff_change_group:{tariff_id}'))
     builder.row(back_button('admin_tariffs'), home_button())
     return builder.as_markup()
+
+def tariff_delete_confirm_kb(tariff_id: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(InlineKeyboardButton(text='🗑 Подтвердить удаление', callback_data=f'admin_tariff_delete_confirm:{tariff_id}'))
+    builder.row(back_button(f'admin_tariff_view:{tariff_id}'), home_button())
+    return builder.as_markup()
+
 
 def add_tariff_step_kb(step: int, total_steps: int) -> InlineKeyboardMarkup:
     """

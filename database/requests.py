@@ -6,6 +6,7 @@ Direct SQL is prohibited in handlers - use functions from this module.
 """
 
 from database.db_users import *
+from database.db_user_administration import *
 from database.db_account_auth import *
 from database.db_telegram_login import *
 from database.db_auth_challenges import *

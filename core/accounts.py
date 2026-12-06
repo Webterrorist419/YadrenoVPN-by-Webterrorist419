@@ -8,7 +8,7 @@ def require_account(account: AccountContext, *, _settlement: bool = False) -> di
     if not isinstance(account, AccountContext):
         raise TypeError('trusted AccountContext is required')
     user = db.get_user_by_id(account.account_id)
-    if not user or (user.get('is_banned') and not _settlement):
+    if not user or user.get('deletion_pending') or (user.get('is_banned') and not _settlement):
         raise CoreError('access_denied')
     if account.telegram_id is not None and user.get('telegram_id') != account.telegram_id:
         raise CoreError('authentication_required')

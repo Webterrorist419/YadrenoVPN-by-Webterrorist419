@@ -58,7 +58,7 @@ class DatabaseTests(unittest.TestCase):
     def test_schema_and_repeat_migration(self):
         run_migrations()
         with connection.get_db() as conn:
-            self.assertEqual(conn.execute('SELECT version FROM schema_version').fetchone()[0], 135)
+            self.assertEqual(conn.execute('SELECT version FROM schema_version').fetchone()[0], 136)
             self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(), [])
         self.assertEqual(server_capacity(1)['limit'], 0)
 
@@ -352,6 +352,261 @@ class DatabaseTests(unittest.TestCase):
         from web_api.settings import WebSettings
         paths = {route.resource.canonical for route in create_app(WebSettings(False, 19000, '')).router.routes()}
         self.assertFalse(any('/editor' in path for path in paths))
+
+
+class AdministrationTests(unittest.TestCase):
+    setUp = DatabaseTests.setUp
+    tearDown = DatabaseTests.tearDown
+    key = DatabaseTests.key
+
+    def payment(self, user_id, key_id=None, tariff_id=None, order_id=None):
+        order_id = order_id or f'admin-test-{user_id}-{key_id}'
+        with connection.get_db() as conn:
+            conn.execute('''INSERT INTO payments(user_id,vpn_key_id,tariff_id,order_id,purpose,status,
+                fulfillment_status) VALUES(?,?,?,?, 'new_key','paid','fulfilled')''',
+                (user_id, key_id, tariff_id, order_id))
+            conn.execute("INSERT INTO payment_order_terms(order_id,version,source,tariff_json) VALUES(?,1,'telegram','{}')", (order_id,))
+        return order_id
+
+    def state(self):
+        from aiogram.fsm.context import FSMContext
+        from aiogram.fsm.storage.base import StorageKey
+        from aiogram.fsm.storage.memory import MemoryStorage
+        return FSMContext(MemoryStorage(), StorageKey(bot_id=1, chat_id=1, user_id=1))
+
+    def callback(self, data, actor=1):
+        return types.SimpleNamespace(data=data, from_user=types.SimpleNamespace(id=actor),
+            message=types.SimpleNamespace(chat=types.SimpleNamespace(id=1, type='private')),
+            answer=AsyncMock())
+
+    def test_v135_upgrade_keeps_existing_accounts_and_tariffs(self):
+        from database.migrations import migration_initial, migration_135, set_version
+        connection.DB_PATH = Path(self.temporary.name) / 'v135.sqlite'
+        with connection.get_db() as conn:
+            migration_initial(conn)
+            migration_135(conn)
+            set_version(conn, 135)
+            conn.execute("INSERT INTO users(telegram_id,first_name) VALUES(90909,'kept')")
+            tariff_id = conn.execute('SELECT id FROM tariffs LIMIT 1').fetchone()[0]
+        run_migrations()
+        run_migrations()
+        with connection.get_db() as conn:
+            user = conn.execute('SELECT * FROM users WHERE telegram_id=90909').fetchone()
+            self.assertEqual((user['first_name'], user['deletion_pending']), ('kept', 0))
+            self.assertEqual(conn.execute('SELECT is_deleted FROM tariffs WHERE id=?', (tariff_id,)).fetchone()[0], 0)
+            self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(), [])
+
+    def test_tariff_deletion_removes_it_from_catalogs_and_keeps_keys_and_orders(self):
+        from database import requests as db
+        tariff_id = db.add_tariff('Delete me', 30, price_minor=5000, traffic_limit_gb=10)
+        key_id = self.key(1)
+        with connection.get_db() as conn:
+            conn.execute('UPDATE vpn_keys SET tariff_id=? WHERE id=?', (tariff_id, key_id))
+            conn.execute('INSERT INTO trial_offers(tariff_id,is_primary,is_enabled) VALUES(?,0,1)', (tariff_id,))
+        order_id = self.payment(1, key_id, tariff_id)
+        self.assertTrue(db.delete_tariff(tariff_id))
+        self.assertFalse(db.delete_tariff(tariff_id))
+        self.assertNotIn(tariff_id, [t['id'] for t in db.get_all_tariffs(include_hidden=True, include_system=True)])
+        self.assertNotIn(tariff_id, [t['id'] for t in db.get_tariffs_by_group(1, include_hidden=True)])
+        self.assertEqual(db.get_tariff_by_id(tariff_id)['is_deleted'], 1)
+        self.assertIsNone(db.toggle_tariff_active(tariff_id))
+        self.assertFalse(db.update_tariff(tariff_id, is_active=1))
+        with connection.get_db() as conn:
+            self.assertEqual(conn.execute('SELECT tariff_id FROM vpn_keys WHERE id=?', (key_id,)).fetchone()[0], tariff_id)
+            self.assertEqual(conn.execute('SELECT tariff_id FROM payments WHERE order_id=?', (order_id,)).fetchone()[0], tariff_id)
+            self.assertIsNotNone(conn.execute('SELECT * FROM payment_order_terms WHERE order_id=?', (order_id,)).fetchone())
+            self.assertEqual(conn.execute('SELECT is_enabled FROM trial_offers WHERE tariff_id=?', (tariff_id,)).fetchone()[0], 0)
+            self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(), [])
+
+    def test_failed_upgrade_rolls_back_both_schema_changes(self):
+        from database.migrations import migration_initial, migration_135, set_version
+        connection.DB_PATH = Path(self.temporary.name) / 'failed-upgrade.sqlite'
+        with connection.get_db() as conn:
+            migration_initial(conn)
+            migration_135(conn)
+            set_version(conn, 135)
+            conn.execute('ALTER TABLE users ADD COLUMN deletion_pending INTEGER NOT NULL DEFAULT 0')
+        with self.assertRaises(sqlite3.OperationalError):
+            run_migrations()
+        with connection.get_db() as conn:
+            self.assertNotIn('is_deleted', [row['name'] for row in conn.execute('PRAGMA table_info(tariffs)')])
+            self.assertEqual(conn.execute('SELECT version FROM schema_version').fetchone()[0], 135)
+
+    def test_system_tariff_cannot_be_deleted(self):
+        from database import requests as db
+        tariff = db.ensure_admin_custom_tariff(1)
+        self.assertFalse(db.delete_tariff(tariff['id']))
+        self.assertEqual(db.get_tariff_by_id(tariff['id'])['is_deleted'], 0)
+
+    def test_tariff_delete_button_requires_current_admin_confirmation(self):
+        from database import requests as db
+        from bot.handlers.admin import tariffs
+        from bot.keyboards.admin_tariffs import tariff_view_kb
+        tariff_id = db.add_tariff('Confirm me', 30, price_minor=100)
+        keyboard = tariff_view_kb(tariff_id, True)
+        self.assertIn(f'admin_tariff_delete:{tariff_id}', [b.callback_data for row in keyboard.inline_keyboard for b in row])
+        state = self.state()
+        async def scenario():
+            with patch.object(tariffs, 'safe_edit_or_send', new=AsyncMock()):
+                request = self.callback(f'admin_tariff_delete:{tariff_id}')
+                await tariffs.request_tariff_deletion(request, state)
+                self.assertEqual(db.get_tariff_by_id(tariff_id)['is_deleted'], 0)
+                await tariffs.confirm_tariff_deletion(self.callback(f'admin_tariff_delete_confirm:{tariff_id}', actor=999), state)
+                self.assertEqual(db.get_tariff_by_id(tariff_id)['is_deleted'], 0)
+                await tariffs.confirm_tariff_deletion(self.callback(f'admin_tariff_delete_confirm:{tariff_id + 1}'), state)
+                self.assertEqual(db.get_tariff_by_id(tariff_id)['is_deleted'], 0)
+                await tariffs.confirm_tariff_deletion(self.callback(f'admin_tariff_delete_confirm:{tariff_id}'), state)
+                self.assertEqual(db.get_tariff_by_id(tariff_id)['is_deleted'], 1)
+        asyncio.run(scenario())
+
+    def test_add_user_validates_ids_and_does_not_change_existing_profiles(self):
+        from database import requests as db
+        from bot.services.user_administration import add_user_as_admin, UserAdministrationError
+        with connection.get_db() as conn:
+            conn.execute("UPDATE users SET username='kept',personal_balance=1200 WHERE id=1")
+        existing, created = add_user_as_admin(101, admin_telegram_id=1, username='replacement')
+        self.assertFalse(created)
+        self.assertEqual((existing['id'], existing['username'], existing['personal_balance']), (1, 'kept', 1200))
+        for value in (0, -1, True, '123', 1.5, 2 ** 52):
+            with self.subTest(value=value), self.assertRaises(UserAdministrationError):
+                add_user_as_admin(value, admin_telegram_id=1)
+        with self.assertRaises(UserAdministrationError):
+            add_user_as_admin(777777, admin_telegram_id=999)
+        user, created = add_user_as_admin(777777, admin_telegram_id=1, first_name='New')
+        self.assertTrue(created)
+        self.assertEqual((user['telegram_id'], user['first_name']), (777777, 'New'))
+        self.assertIsNotNone(db.get_user_by_telegram_id(777777))
+        self.assertFalse(add_user_as_admin(777777, admin_telegram_id=1)[1])
+
+    def test_user_add_dialog_opens_from_menu_and_creates_only_after_confirmation(self):
+        from database import requests as db
+        from bot.handlers.admin import users_accounts
+        from bot.keyboards.admin_users import users_menu_kb
+        self.assertIn('admin_users_add', [b.callback_data for row in users_menu_kb({}).inline_keyboard for b in row])
+        state = self.state()
+        message = types.SimpleNamespace(from_user=types.SimpleNamespace(id=1), text='777888', contact=None, users_shared=None)
+        async def scenario():
+            with patch.object(users_accounts, 'safe_edit_or_send', new=AsyncMock()):
+                await users_accounts.start_add_user(self.callback('admin_users_add'), state)
+                await users_accounts.receive_new_user(message, state)
+                self.assertIsNone(db.get_user_by_telegram_id(777888))
+                await users_accounts.confirm_add_user(self.callback('admin_user_create_confirm'), state)
+                self.assertIsNotNone(db.get_user_by_telegram_id(777888))
+                stale = self.callback('admin_user_create_confirm')
+                await users_accounts.confirm_add_user(stale, state)
+                stale.answer.assert_awaited_once()
+        asyncio.run(scenario())
+
+    def test_user_deletion_clears_dependencies_and_preserves_other_accounts(self):
+        from database import requests as db
+        from bot.services.user_administration import delete_account_as_admin
+        owned_key, other_key = self.key(1), self.key(2)
+        own_order = self.payment(1, owned_key)
+        other_order = self.payment(2, other_key)
+        with connection.get_db() as conn:
+            conn.execute("UPDATE vpn_keys SET panel_email='user_101_owned' WHERE id=?", (owned_key,))
+            conn.execute('UPDATE users SET referred_by=1 WHERE id=2')
+            conn.execute("INSERT INTO account_credentials(user_id,phone,password_hash,updated_at) VALUES(1,'+79990000001','test',1)")
+            conn.execute("INSERT INTO account_sessions(token_hash,csrf_hash,user_id,source,credential_version,created_at,authenticated_at,expires_at) VALUES('session1','csrf',1,'site',1,1,1,9999999999)")
+            conn.execute("INSERT INTO account_link_requests(token_hash,user_id,session_hash,created_at,expires_at,target_user_id) VALUES('link1',1,'session1',1,9999999999,2)")
+            conn.execute("INSERT INTO account_operations(id,user_id,kind,idempotency_key,fingerprint,request_json,order_id,created_at) VALUES('op1',1,'test','one','fp','{}',?,1)", (own_order,))
+            conn.execute("INSERT INTO payment_offers(id,user_id,payload_json,quote_json,created_at,expires_at,order_id) VALUES('offer1',1,'{}','{}',1,9999999999,?)", (own_order,))
+            conn.execute("INSERT INTO key_entitlements(key_id,order_id,tariff_json) VALUES(?,?,'{}')", (owned_key, own_order))
+            conn.execute("INSERT INTO notification_log(vpn_key_id,sent_at) VALUES(?,'2026-01-01')", (owned_key,))
+            conn.execute("INSERT INTO subscription_bindings(host_key_id,component_key_id,managed_token) VALUES(?,?,'binding1')", (other_key, owned_key))
+            conn.execute('INSERT INTO referral_stats(referrer_id,referral_id,level) VALUES(2,1,1)')
+            conn.execute("INSERT INTO support_threads(user_id,initiator_type) VALUES(1,'user')")
+        panel = types.SimpleNamespace(delete_client=AsyncMock(return_value=True))
+        with patch('bot.services.user_administration.get_client', new=AsyncMock(return_value=panel)), \
+                patch('bot.services.subscription_composition.schedule_subscription_host_reconciles') as schedule:
+            self.assertTrue(asyncio.run(delete_account_as_admin(1, admin_telegram_id=1)))
+            panel.delete_client.assert_awaited_once_with('user_101_owned')
+            schedule.assert_called_once_with(host_key_ids=(other_key,))
+        self.assertIsNone(db.get_user_by_id(1))
+        self.assertIsNone(db.get_vpn_key_by_id(owned_key))
+        self.assertIsNotNone(db.get_vpn_key_by_id(other_key))
+        with connection.get_db() as conn:
+            self.assertIsNone(conn.execute('SELECT * FROM payments WHERE order_id=?', (own_order,)).fetchone())
+            self.assertIsNotNone(conn.execute('SELECT * FROM payments WHERE order_id=?', (other_order,)).fetchone())
+            self.assertIsNone(conn.execute('SELECT referred_by FROM users WHERE id=2').fetchone()[0])
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM account_credentials WHERE user_id=1').fetchone()[0], 0)
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM account_sessions WHERE user_id=1').fetchone()[0], 0)
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM support_threads WHERE user_id=1').fetchone()[0], 0)
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM subscription_bindings').fetchone()[0], 0)
+            self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(), [])
+
+    def test_failed_panel_cleanup_keeps_a_blocked_account_and_can_be_retried(self):
+        from database import requests as db
+        from bot.services.user_administration import delete_account_as_admin, UserAdministrationError
+        key_id = self.key(1)
+        with connection.get_db() as conn:
+            conn.execute("UPDATE vpn_keys SET panel_email='user_101_retry' WHERE id=?", (key_id,))
+        panel = types.SimpleNamespace(delete_client=AsyncMock(return_value=False))
+        with patch('bot.services.user_administration.get_client', new=AsyncMock(return_value=panel)):
+            with self.assertRaisesRegex(UserAdministrationError, 'panel_cleanup_pending'):
+                asyncio.run(delete_account_as_admin(1, admin_telegram_id=1))
+            user = db.get_user_by_id(1)
+            self.assertEqual((user['is_banned'], user['deletion_pending']), (1, 1))
+            self.assertIsNotNone(db.get_vpn_key_by_id(key_id))
+            self.assertIsNone(db.toggle_account_ban(1))
+            panel.delete_client.return_value = True
+            self.assertTrue(asyncio.run(delete_account_as_admin(1, admin_telegram_id=1)))
+        self.assertIsNone(db.get_user_by_id(1))
+
+    def test_merged_aliases_are_removed_with_their_account(self):
+        from database import requests as db
+        from bot.services.user_administration import delete_account_as_admin
+        self.key(3)
+        self.payment(3, order_id='merged-order')
+        with connection.get_db() as conn:
+            conn.execute('UPDATE users SET merged_into_user_id=1 WHERE id=3')
+        self.assertTrue(asyncio.run(delete_account_as_admin(1, admin_telegram_id=1)))
+        with connection.get_db() as conn:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM users WHERE id IN (1,3)').fetchone()[0], 0)
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM vpn_keys WHERE user_id=3').fetchone()[0], 0)
+            self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(), [])
+        self.assertIsNotNone(db.get_user_by_id(2))
+
+    def test_deletion_protects_admins_and_rejects_non_admins(self):
+        from database import requests as db
+        from bot.services.user_administration import add_user_as_admin, delete_account_as_admin, UserAdministrationError
+        admin, _ = add_user_as_admin(1, admin_telegram_id=1)
+        with self.assertRaisesRegex(UserAdministrationError, 'admin_protected'):
+            asyncio.run(delete_account_as_admin(admin['id'], admin_telegram_id=1))
+        with self.assertRaisesRegex(UserAdministrationError, 'forbidden'):
+            asyncio.run(delete_account_as_admin(1, admin_telegram_id=999))
+        self.assertEqual(db.get_user_by_id(1)['deletion_pending'], 0)
+        self.assertIsNotNone(db.get_user_by_id(admin['id']))
+
+    def test_final_deletion_refuses_new_bindings_created_during_cleanup(self):
+        from database import requests as db
+        snapshot = db.begin_user_deletion(1)
+        key_id = self.key(1)
+        with self.assertRaises(ValueError):
+            db.finish_user_deletion(1, snapshot)
+        self.assertIsNotNone(db.get_user_by_id(1))
+        self.assertIsNotNone(db.get_vpn_key_by_id(key_id))
+
+    def test_user_deletion_dialog_requires_the_matching_confirmation(self):
+        from database import requests as db
+        from bot.handlers.admin import users_accounts
+        from bot.keyboards.admin_users import user_view_kb, account_read_kb
+        self.assertIn('admin_user_delete:101', [b.callback_data for row in user_view_kb(101, [], False).inline_keyboard for b in row])
+        self.assertIn('admin_user_delete:account_1', [b.callback_data for row in account_read_kb(1, []).inline_keyboard for b in row])
+        state = self.state()
+        async def scenario():
+            with patch.object(users_accounts, 'safe_edit_or_send', new=AsyncMock()), \
+                    patch('bot.handlers.admin.users_list._show_users_menu', new=AsyncMock()), \
+                    patch.object(users_accounts, 'delete_account_as_admin', new=AsyncMock(return_value=True)) as delete:
+                await users_accounts.request_user_deletion(self.callback('admin_user_delete:101'), state)
+                delete.assert_not_awaited()
+                await users_accounts.confirm_user_deletion(self.callback('admin_user_delete_confirm:2'), state)
+                await users_accounts.confirm_user_deletion(self.callback('admin_user_delete_confirm:1', actor=999), state)
+                delete.assert_not_awaited()
+                self.assertIsNotNone(db.get_user_by_id(1))
+                await users_accounts.confirm_user_deletion(self.callback('admin_user_delete_confirm:1'), state)
+                delete.assert_awaited_once_with(1, admin_telegram_id=1)
+        asyncio.run(scenario())
 
 
 class PanelCredentialTests(unittest.IsolatedAsyncioTestCase):

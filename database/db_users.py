@@ -429,8 +429,8 @@ def toggle_account_ban(user_id: int) -> Optional[bool]:
     """Toggle the same ban by internal identity, including site-only accounts."""
     with get_db() as conn:
         conn.execute('BEGIN IMMEDIATE')
-        row = conn.execute('SELECT is_banned FROM users WHERE id=?', (user_id,)).fetchone()
-        if row is None:
+        row = conn.execute('SELECT is_banned, deletion_pending FROM users WHERE id=?', (user_id,)).fetchone()
+        if row is None or row['deletion_pending']:
             return None
         banned = not bool(row['is_banned'])
         conn.execute('UPDATE users SET is_banned=? WHERE id=?', (int(banned), user_id))

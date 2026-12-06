@@ -93,6 +93,7 @@ class AdminStates(StatesGroup):
     # ========== Tariff management ==========
     tariffs_list = State()           # List of tariffs
     tariff_view = State()            # View a specific tariff
+    delete_tariff_confirm = State()
     
     # ========== Adding a tariff (step-by-step dialogue) ==========
     add_tariff_name = State()        # Step 1: Title
@@ -118,6 +119,9 @@ class AdminStates(StatesGroup):
     users_list = State()             # List of users with pagination
     user_view = State()              # View a specific user
     waiting_user_id = State()        # Waiting for telegram_id input
+    add_user_id = State()
+    add_user_confirm = State()
+    delete_user_confirm = State()
     
     # ========== VPN Key Management ==========
     key_view = State()               # View a specific key

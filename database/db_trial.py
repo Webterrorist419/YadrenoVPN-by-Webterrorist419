@@ -100,6 +100,7 @@ _TRIAL_OFFER_SELECT = """
         t.traffic_limit_gb,
         t.max_ips,
         t.is_active AS tariff_is_active,
+        t.is_deleted AS tariff_is_deleted,
         t.system_type,
         t.group_id,
         tg.name AS group_name
@@ -219,7 +220,7 @@ def _offer_target_reason(offer: dict[str, Any] | None) -> str | None:
         return 'offer_not_found'
     if not bool(offer.get('is_enabled')):
         return 'offer_disabled'
-    if offer.get('resolved_tariff_id') is None or offer.get('group_id') is None:
+    if offer.get('resolved_tariff_id') is None or offer.get('group_id') is None or offer.get('tariff_is_deleted'):
         return 'tariff_unavailable'
     if offer.get('system_type') is not None:
         return 'system_tariff_forbidden'
@@ -341,7 +342,7 @@ def get_account_trial_eligibility(user_id: int | None, offer_id: int | None = No
 
 def _require_normal_tariff(conn: sqlite3.Connection, tariff_id: int) -> None:
     row = conn.execute(
-        "SELECT id, system_type FROM tariffs WHERE id = ?",
+        "SELECT id, system_type FROM tariffs WHERE id = ? AND is_deleted = 0",
         (int(tariff_id),),
     ).fetchone()
     if row is None:

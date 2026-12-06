@@ -21,6 +21,7 @@ def users_menu_kb(stats: Dict[str, int]) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text=_tr('admin_users.users_menu_kb.1', p0=f"{stats.get('total', 0)}"), callback_data='admin_users_list'))
     builder.row(InlineKeyboardButton(text=_tr('admin_users.users_menu_kb.2'), callback_data='admin_users_select'))
+    builder.row(InlineKeyboardButton(text='➕ Добавить пользователя', callback_data='admin_users_add'))
     builder.row(InlineKeyboardButton(text=_tr('admin_users.users_menu_kb.3'), callback_data='admin_sync_db_to_panel'))
     builder.row(InlineKeyboardButton(text=_tr('admin_users.users_menu_kb.4'), callback_data='admin_sync_panel_to_db'))
     builder.row(InlineKeyboardButton(text=_tr('admin_users.users_menu_kb.5'), callback_data='admin_sync_deleted_menu'))
@@ -144,8 +145,25 @@ def user_view_kb(telegram_id: int, vpn_keys: List[Dict[str, Any]], is_banned: bo
     else:
         ban_text = _tr('admin_users.user_view_kb.8')
     builder.row(InlineKeyboardButton(text=ban_text, callback_data=f'admin_user_toggle_ban:{telegram_id}'))
+    from bot.utils.admin import is_admin
+    if not is_admin(telegram_id):
+        builder.row(InlineKeyboardButton(text='🗑 Удалить пользователя', callback_data=f'admin_user_delete:{telegram_id}'))
     builder.row(back_button('admin_users_list'), home_button())
     return builder.as_markup()
+
+def user_delete_confirm_kb(user_id: int, selector) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(InlineKeyboardButton(text='🗑 Подтвердить удаление', callback_data=f'admin_user_delete_confirm:{user_id}'))
+    builder.row(back_button(f'admin_user_view:{selector}'), home_button())
+    return builder.as_markup()
+
+
+def user_delete_pending_kb(selector) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(InlineKeyboardButton(text='🔄 Повторить удаление', callback_data=f'admin_user_delete:{selector}'))
+    builder.row(back_button('admin_users_list'), home_button())
+    return builder.as_markup()
+
 
 def user_ban_confirm_kb(telegram_id: int, is_banned: bool) -> InlineKeyboardMarkup:
     """

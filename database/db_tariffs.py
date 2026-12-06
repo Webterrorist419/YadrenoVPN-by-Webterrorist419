@@ -18,6 +18,7 @@ __all__ = [
     'update_tariff',
     'update_tariff_field',
     'toggle_tariff_active',
+    'delete_tariff',
     'get_tariffs_count',
     'get_admin_tariff',
     'get_admin_custom_tariff',
@@ -74,7 +75,7 @@ def get_all_tariffs(
         List of dictionaries with tariff data
     """
     with get_db() as conn:
-        conditions = []
+        conditions = ["is_deleted = 0"]
         if not include_hidden:
             conditions.append("is_active = 1")
         if not include_system:
@@ -110,7 +111,7 @@ def _get_tariff_by_id_with_conn(conn, tariff_id):
     cursor = conn.execute("""
         SELECT id, name, duration_days, price_minor,
                display_order, is_active, traffic_limit_gb, group_id, max_ips,
-               system_type
+               system_type, is_deleted
         FROM tariffs
         WHERE id = ?
     """, (tariff_id,))
@@ -208,10 +209,10 @@ def update_tariff(tariff_id: int, **fields) -> bool:
     
     with get_db() as conn:
         protected = conn.execute(
-            "SELECT system_type FROM tariffs WHERE id = ?",
+            "SELECT system_type, is_deleted FROM tariffs WHERE id = ?",
             (tariff_id,),
         ).fetchone()
-        if protected and protected['system_type'] is not None:
+        if protected and (protected['system_type'] is not None or protected['is_deleted']):
             logger.warning("Protected system tariff ID %s cannot be updated", tariff_id)
             return False
         base, rub_rate = _base_currency_and_rub_rate(conn)
@@ -230,7 +231,7 @@ def update_tariff(tariff_id: int, **fields) -> bool:
         cursor = conn.execute(f"""
             UPDATE tariffs
             SET {set_clause}
-            WHERE id = ?
+            WHERE id = ? AND is_deleted = 0 AND system_type IS NULL
         """, values)
         success = cursor.rowcount > 0
         if success:
@@ -262,20 +263,35 @@ def toggle_tariff_active(tariff_id: int) -> Optional[bool]:
         New status (True = active) or None if tariff not found
     """
     tariff = get_tariff_by_id(tariff_id)
-    if not tariff or tariff.get('system_type') is not None:
+    if not tariff or tariff.get('system_type') is not None or tariff.get('is_deleted'):
         return None
     
     new_status = 0 if tariff['is_active'] else 1
     
     with get_db() as conn:
-        conn.execute("""
+        cursor = conn.execute("""
             UPDATE tariffs
             SET is_active = ?
-            WHERE id = ?
+            WHERE id = ? AND is_deleted = 0 AND system_type IS NULL
         """, (new_status, tariff_id))
+        if not cursor.rowcount:
+            return None
         status_text = _tr('db_tariffs.toggle_tariff_active.1') if new_status else _tr('db_tariffs.toggle_tariff_active.2')
         logger.info(f"Тариф ID {tariff_id}: {status_text}")
         return bool(new_status)
+
+def delete_tariff(tariff_id: int) -> bool:
+    """Remove a sale item while preserving terms referenced by existing keys/orders."""
+    with get_db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        cursor = conn.execute('''UPDATE tariffs SET is_deleted=1, is_active=0
+            WHERE id=? AND system_type IS NULL AND is_deleted=0''', (int(tariff_id),))
+        if not cursor.rowcount:
+            return False
+        conn.execute('UPDATE trial_offers SET is_enabled=0 WHERE tariff_id=?', (int(tariff_id),))
+        logger.info('Deleted tariff from the catalog: %s', tariff_id)
+        return True
+
 
 def get_tariffs_count() -> int:
     """
@@ -287,7 +303,7 @@ def get_tariffs_count() -> int:
     with get_db() as conn:
         cursor = conn.execute(
             "SELECT COUNT(*) as cnt FROM tariffs "
-            "WHERE is_active = 1 AND system_type IS NULL"
+            "WHERE is_active = 1 AND system_type IS NULL AND is_deleted = 0"
         )
         row = cursor.fetchone()
         return row['cnt'] if row else 0

@@ -243,7 +243,7 @@ def get_tariffs_by_group(
         List of group rates
     """
     with get_db() as conn:
-        conditions = ["group_id = ?"]
+        conditions = ["group_id = ?", "is_deleted = 0"]
         if not include_hidden:
             conditions.append("is_active = 1")
         if not include_system:

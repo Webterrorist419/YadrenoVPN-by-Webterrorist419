@@ -22,6 +22,7 @@ from database.requests import (
     add_tariff,
     update_tariff_field,
     toggle_tariff_active,
+    delete_tariff,
     get_groups_count,
     get_all_groups,
     get_group_by_id,
@@ -53,7 +54,7 @@ from bot.keyboards.admin import (
 
 logger = logging.getLogger(__name__)
 
-from bot.utils.text import get_message_text_for_storage, safe_edit_or_send
+from bot.utils.text import escape_html, get_message_text_for_storage, safe_edit_or_send
 
 router = Router()
 
@@ -128,7 +129,7 @@ async def render_tariff_view(message: Message, tariff_id: int, state: FSMContext
     """Draws the tariff viewing screen."""
     tariff = get_tariff_by_id(tariff_id)
     
-    if not tariff:
+    if not tariff or tariff.get('is_deleted'):
         return
     
     await state.set_state(AdminStates.tariff_view)
@@ -184,7 +185,7 @@ async def show_tariff_view(callback: CallbackQuery, state: FSMContext):
     tariff_id = int(callback.data.split(":")[1])
     tariff = get_tariff_by_id(tariff_id)
     
-    if not tariff or tariff.get('system_type') is not None:
+    if not tariff or tariff.get('system_type') is not None or tariff.get('is_deleted'):
         await callback.answer(_tr('tariffs.show_tariff_view.1'), show_alert=True)
         return
     
@@ -222,6 +223,47 @@ async def toggle_tariff(callback: CallbackQuery, state: FSMContext):
 # ============================================================================
 # ADDING A RATE
 # ============================================================================
+
+@router.callback_query(F.data.startswith('admin_tariff_delete:'))
+async def request_tariff_deletion(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await callback.answer(_tr('broadcast.show_broadcast_menu.1'), show_alert=True)
+        return
+    try:
+        tariff_id = int(callback.data.rsplit(':', 1)[1])
+    except (ValueError, TypeError):
+        await callback.answer('Тариф не найден.', show_alert=True)
+        return
+    tariff = get_tariff_by_id(tariff_id)
+    if not tariff or tariff.get('system_type') is not None or tariff.get('is_deleted'):
+        await callback.answer('Тариф не найден или недоступен для удаления.', show_alert=True)
+        return
+    from bot.keyboards.admin_tariffs import tariff_delete_confirm_kb
+    await state.set_state(AdminStates.delete_tariff_confirm)
+    await state.update_data(delete_tariff_id=tariff_id)
+    await safe_edit_or_send(callback.message,
+        f"🗑 Удалить тариф <b>{escape_html(tariff['name'])}</b>?\n\n"
+        'Он исчезнет из списка тарифов и продажи. Действующие подписки '
+        'и история платежей сохранятся.',
+        reply_markup=tariff_delete_confirm_kb(tariff_id))
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith('admin_tariff_delete_confirm:'))
+async def confirm_tariff_deletion(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await callback.answer(_tr('broadcast.show_broadcast_menu.1'), show_alert=True)
+        return
+    data = await state.get_data()
+    if (await state.get_state() != AdminStates.delete_tariff_confirm.state
+            or callback.data != f"admin_tariff_delete_confirm:{data.get('delete_tariff_id')}"):
+        await callback.answer('Подтверждение устарело. Откройте тариф заново.', show_alert=True)
+        return
+    if not delete_tariff(data['delete_tariff_id']):
+        await callback.answer('Тариф уже удалён или защищён от удаления.', show_alert=True)
+        return
+    await show_tariffs_list(callback, state)
+
 
 # Add states are ok
 ADD_TARIFF_STATES = [
@@ -577,7 +619,7 @@ async def start_edit_tariff(callback: CallbackQuery, state: FSMContext):
     tariff_id = int(callback.data.split(":")[1])
     tariff = get_tariff_by_id(tariff_id)
     
-    if not tariff or tariff.get('system_type') is not None:
+    if not tariff or tariff.get('system_type') is not None or tariff.get('is_deleted'):
         await callback.answer(_tr('tariffs.show_tariff_view.1'), show_alert=True)
         return
     
@@ -735,7 +777,7 @@ async def tariff_change_group_start(callback: CallbackQuery, state: FSMContext):
     tariff_id = int(callback.data.split(":")[1])
     tariff = get_tariff_by_id(tariff_id)
     
-    if not tariff or tariff.get('system_type') is not None:
+    if not tariff or tariff.get('system_type') is not None or tariff.get('is_deleted'):
         await callback.answer(_tr('tariffs.show_tariff_view.1'), show_alert=True)
         return
     

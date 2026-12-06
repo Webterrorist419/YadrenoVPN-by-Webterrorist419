@@ -161,6 +161,11 @@ def _format_user_card(user: dict) -> tuple[str, any]:
     else:
         lines.append(_tr('users_manage.format_user_card.18'))
     text = '\n'.join(lines)
+    if user.get('deletion_pending'):
+        from bot.keyboards.admin_users import user_delete_pending_kb
+        return ('⏳ Удаление не завершено. Пользователь заблокирован. '
+                'Повторите удаление после восстановления доступа к VPN-панелям.\n\n' + text,
+                user_delete_pending_kb(account_selector(user)))
     if telegram_id is None:
         from bot.keyboards.admin_users import account_read_kb
         keyboard = account_read_kb(user['id'], vpn_keys, is_banned, balance_cents, referral_coefficient)
