@@ -272,7 +272,7 @@ class DatabaseTests(unittest.TestCase):
             self.assertEqual(render.await_args.args[1], 'key_not_found')
             resolver.assert_not_awaited()
 
-    def test_replaced_key_delivery_opens_the_new_owned_subscription_url(self):
+    def test_replaced_key_shows_new_owned_subscription_button_without_qr(self):
         from bot.handlers.user.keys import _key_replace_execute_locked
         from bot.services.panels.xui import XUIClient
         from localization import seed_text
@@ -283,7 +283,8 @@ class DatabaseTests(unittest.TestCase):
                 key_id = self.key(user_id)
                 telegram_id = 100 + user_id
                 message = types.SimpleNamespace(chat=types.SimpleNamespace(id=telegram_id, type='private'))
-                callback = types.SimpleNamespace(message=message,
+                original_message = types.SimpleNamespace(chat=message.chat)
+                callback = types.SimpleNamespace(message=original_message,
                     from_user=types.SimpleNamespace(id=telegram_id))
                 state = types.SimpleNamespace(get_data=AsyncMock(return_value={
                     'replace_key_id': key_id, 'replace_server_id': 2,
@@ -303,14 +304,19 @@ class DatabaseTests(unittest.TestCase):
                         patch.object(panel, 'get_panel_settings', new=AsyncMock(return_value={
                             'subEnable': True, 'subURI': 'https://new-subscriptions.example/sub/',
                         })), \
-                        patch('bot.utils.key_sender._deliver_prepared_key_delivery', new=AsyncMock(return_value=message)) as deliver, \
+                        patch('bot.utils.text.safe_edit_or_send', new=AsyncMock(return_value=message)) as deliver, \
+                        patch('bot.utils.key_sender.send_key_with_qr', new=AsyncMock()) as send_qr, \
                         patch('bot.handlers.user.subscription_hosts.offer_default_subscription_host', new=AsyncMock()):
                     asyncio.run(_key_replace_execute_locked(callback, state))
 
                 get_panel.assert_awaited_once_with(2)
                 deliver.assert_awaited_once()
-                prepared = deliver.await_args.args[1]
-                button = prepared.reply_markup.inline_keyboard[0][0]
+                send_qr.assert_not_awaited()
+                self.assertIs(deliver.await_args.args[0], message)
+                self.assertIsNone(deliver.await_args.kwargs['media'])
+                self.assertIsNone(deliver.await_args.kwargs['media_type'])
+                self.assertNotIn('https://', deliver.await_args.args[1])
+                button = deliver.await_args.kwargs['reply_markup'].inline_keyboard[0][0]
                 self.assertEqual(button.text, seed_text('page.key_details.button.btn_key_show_subscription', 'en'))
                 self.assertEqual(button.url, f'https://new-subscriptions.example/sub/reissued-{user_id}')
                 self.assertIsNone(button.callback_data)

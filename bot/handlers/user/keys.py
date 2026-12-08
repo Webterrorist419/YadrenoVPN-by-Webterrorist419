@@ -784,7 +784,10 @@ async def _key_replace_execute_locked(callback: CallbackQuery, state: FSMContext
     await state.clear()
     updated = get_key_details_for_user(key_id, telegram_id)
     try:
-        await send_key_with_qr(target, updated, is_new=True)
+        if operation_kind == 'replace':
+            await show_key_details(telegram_id, key_id, getattr(target, 'message', target))
+        else:
+            await send_key_with_qr(target, updated, is_new=True)
     except Exception:
         logger.exception('Replaced key delivery failed key=%s', key_id)
         await _render_key_action_page(target, 'key_operation_failed', key=updated)
