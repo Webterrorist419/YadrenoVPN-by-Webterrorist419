@@ -477,7 +477,7 @@ async def key_show_handler(callback: CallbackQuery):
     label = next(button['label'] for button in page['buttons'] if button['id'] == 'btn_key_show_subscription')
     label = apply_page_placeholders(label, context=build_key_page_context(key), mode='button_label')
     await callback.message.answer(label, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=label, url=url),
+        InlineKeyboardButton(text=label, url=url, style='success'),
     ]]))
     await callback.answer()
 

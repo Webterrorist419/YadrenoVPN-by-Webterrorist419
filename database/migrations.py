@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 # The preceding blocking release guarantees this schema before an upgrade.
 INITIAL_VERSION = 134
-LATEST_VERSION = 137
+LATEST_VERSION = 138
 
 
 DEFAULT_BROADCAST_STYLE_PROFILE = {
@@ -2195,7 +2195,61 @@ def migration_137(conn):
               (json_valid(selected_inbound_ids) AND json_type(selected_inbound_ids) = 'array'))''')
 
 
-MIGRATIONS = {135: migration_135, 136: migration_136, 137: migration_137}
+def migration_138(conn):
+    """Apply the requested subscription navigation names and Telegram colors."""
+    from .db_language import get_installation_language
+    language = get_installation_language(conn=conn)
+    if not conn.in_transaction:
+        conn.execute('BEGIN IMMEDIATE')
+    roles = {
+        'btn_my_keys': 'subscriptions', 'btn_profile_my_keys': 'subscriptions',
+        'btn_buy_key': 'buy', 'btn_profile_buy': 'buy',
+        'btn_trial': 'trial', 'btn_key_show_subscription': 'show',
+        'btn_key_devices': 'devices',
+    }
+    actions = {'cmd_my_keys': 'subscriptions', 'cmd_buy': 'buy', 'cmd_trial': 'trial'}
+    for row in conn.execute('SELECT page_key, buttons_default, buttons_custom FROM pages').fetchall():
+        updates = {}
+        for field in ('buttons_default', 'buttons_custom'):
+            raw = row[field]
+            if not raw:
+                continue
+            try:
+                buttons = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(buttons, list):
+                continue
+            changed = False
+            for button in buttons:
+                if not isinstance(button, dict):
+                    continue
+                button_id = button.get('id')
+                role = roles.get(button_id) if isinstance(button_id, str) else None
+                action = button.get('action_value')
+                if role is None and button.get('action_type') == 'internal' and isinstance(action, str):
+                    role = actions.get(action)
+                if role is None:
+                    continue
+                color = 'success' if role in {'trial', 'show'} else 'primary'
+                if button.get('color') != color:
+                    button['color'] = color
+                    changed = True
+                if language == 'ru' and role == 'subscriptions' and button.get('label') != '🔑 Подписки':
+                    button['label'] = '🔑 Подписки'
+                    changed = True
+                elif language == 'ru' and role == 'buy' and 'Купить ключ' in str(button.get('label') or ''):
+                    button['label'] = button['label'].replace('Купить ключ', 'Купить подписку')
+                    changed = True
+            if changed:
+                updates[field] = json.dumps(buttons, ensure_ascii=False)
+        if updates:
+            fields = ', '.join(f'{name} = ?' for name in updates)
+            conn.execute(f'UPDATE pages SET {fields}, updated_at = CURRENT_TIMESTAMP WHERE page_key = ?',
+                         (*updates.values(), row['page_key']))
+
+
+MIGRATIONS = {135: migration_135, 136: migration_136, 137: migration_137, 138: migration_138}
 
 
 def _assert_migration_database_integrity(

@@ -205,6 +205,7 @@ def key_view_kb(
         url = safe_subscription_url(subscription_url)
         builder.row(InlineKeyboardButton(
             text=_tr('admin_users.key_view_kb.1'),
+            style='success',
             **({'url': url} if url else {'callback_data': f'admin_key_show:{key_id}'}),
         ))
     builder.row(InlineKeyboardButton(text=_tr('admin_users.key_view_kb.2'), callback_data=f'admin_key_extend:{key_id}'))

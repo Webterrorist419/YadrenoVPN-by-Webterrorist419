@@ -244,6 +244,7 @@ async def _prepare_key_delivery_page(
         navigation['prepend_buttons'] = [[InlineKeyboardButton(
             text=seed_text('page.key_details.button.btn_key_show_subscription', language()),
             url=subscription_url,
+            style='success',
         )]]
 
     prepared = await prepare_page_render(
