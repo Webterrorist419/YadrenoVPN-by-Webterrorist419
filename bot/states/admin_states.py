@@ -25,6 +25,7 @@ class AdminStates(StatesGroup):
     # ========== Server management ==========
     servers_list = State()           # Server list
     server_view = State()            # View a specific server
+    server_inbounds = State()        # Draft checkbox selection of physical inbound IDs
     
     # ========== Adding a server (step-by-step dialogue) ==========
     add_server_auth_method = State() # Authentication method selection
@@ -178,14 +179,6 @@ SERVER_COMMON_PARAMS = [
         "hint": _tr('admin_states.module.5'),
         "validate": lambda x: len(x.strip()) >= 5 and ":" in x,
         "error": _tr('admin_states.module.6')
-    },
-    {
-        "key": "inbound_group_id",
-        "label": _tr('admin_states.module.7'),
-        "hint": _tr('admin_states.module.8'),
-        "validate": _valid_inbound_group_id,
-        "convert": lambda x: int(str(x).strip()),
-        "error": _tr('admin_states.module.9'),
     },
 ]
 

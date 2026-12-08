@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 import aiohttp
 
 from config import RETRY_CONFIG
+from core.inbound_selection import parse_inbound_ids
 from bot.services.panel_auth_notifications import (
     panel_endpoint_key,
     record_auth_success,
@@ -79,6 +80,7 @@ class XUIClient(BaseVPNClient):
         self.session: Optional[aiohttp.ClientSession] = None
         self.api_token: Optional[str] = str(server.get("api_token") or "") or None
         self.panel_version: Optional[str] = str(server.get("panel_version") or "") or None
+        self.selected_inbound_ids = parse_inbound_ids(server.get("selected_inbound_ids"))
         raw_inbound_group_id = server.get("inbound_group_id")
         if raw_inbound_group_id in (None, ""):
             self.inbound_group_id: Optional[int] = None
@@ -975,7 +977,7 @@ class XUIClient(BaseVPNClient):
         scoped = [
             item
             for item in inbounds
-            if inbound_matches_group(item.get("tag"), self.inbound_group_id)
+            if self._inbound_is_in_scope(item.get("id"), item.get("tag"))
         ]
         return scoped if include_ignored else filter_visible_inbounds(scoped)
 
@@ -1006,7 +1008,7 @@ class XUIClient(BaseVPNClient):
     async def _get_all_inbound_descriptors(self) -> List[PanelInboundDescriptor]:
         """Return the complete supported physical topology before logical scoping."""
         raw: Optional[List[Dict[str, Any]]]
-        if self.inbound_group_id is not None:
+        if self.inbound_group_id is not None and self.selected_inbound_ids is None:
             raw = await self._all_inbounds()
         else:
             raw = None
@@ -1052,8 +1054,20 @@ class XUIClient(BaseVPNClient):
                 ]
         return descriptors
 
+    def _inbound_is_in_scope(self, inbound_id: int, tag: Any) -> bool:
+        if self.selected_inbound_ids is not None:
+            try:
+                return int(inbound_id) in self.selected_inbound_ids
+            except (TypeError, ValueError):
+                return False
+        return inbound_matches_group(tag, self.inbound_group_id)
+
     def _descriptor_is_in_scope(self, descriptor: PanelInboundDescriptor) -> bool:
-        return inbound_matches_group(descriptor.tag, self.inbound_group_id)
+        return self._inbound_is_in_scope(descriptor.id, descriptor.tag)
+
+    async def get_all_inbound_descriptors(self) -> List[PanelInboundDescriptor]:
+        """List physical topology for the administrator's inbound selector."""
+        return await self._get_all_inbound_descriptors()
 
     async def get_inbound_descriptors(
         self,
@@ -1149,7 +1163,7 @@ class XUIClient(BaseVPNClient):
         """Separate attachment targets, explicit exclusions and retained disabled ids."""
         available, excluded, disabled = set(), set(), set()
         for item in descriptors:
-            if item.ignored:
+            if item.ignored or (self.selected_inbound_ids is not None and not self._descriptor_is_in_scope(item)):
                 excluded.add(item.id)
             elif not item.available:
                 disabled.add(item.id)

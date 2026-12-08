@@ -164,15 +164,24 @@ def build_server_view(snapshot):
     status_emoji = "🟢" if server['is_active'] else "🔴"
     status_text = _tr('servers.build_server_view.1') if server['is_active'] else _tr('servers.build_server_view.2')
     auth_method = get_server_auth_method(server)
+    from core.inbound_selection import parse_inbound_ids
+    selected_ids = parse_inbound_ids(server.get('selected_inbound_ids'))
+    if selected_ids is None:
+        inbound_summary = (
+            _tr('servers.build_server_view.4', p0=f"{server['inbound_group_id']}")
+            if server.get('inbound_group_id') is not None
+            else _tr('servers.build_server_view.5')
+        )
+    else:
+        preview = ', '.join(map(str, sorted(selected_ids)[:8]))
+        if len(selected_ids) > 8:
+            preview += ', …'
+        inbound_summary = f"☑️ Инбаунды подписки: <b>{len(selected_ids)}</b>" + (f' (ID: {preview})' if preview else ' — не выбраны')
 
     lines = [
         f"🖥️ <b>{escape_html(server['name'])}</b>\n",
         _tr('servers.build_server_view.3', p0=f"{escape_html(server.get('protocol', 'https'))}", p1=f"{escape_html(server['host'])}", p2=f"{server['port']}", p3=f"{escape_html(server['web_base_path'])}"),
-        (
-            _tr('servers.build_server_view.4', p0=f"{server['inbound_group_id']}")
-            if server.get('inbound_group_id') is not None
-            else _tr('servers.build_server_view.5')
-        ),
+        inbound_summary,
         _tr('servers.build_server_view.8', p0=f"{(_tr('servers.build_server_view.6') if auth_method == AUTH_API_TOKEN else _tr('servers.build_server_view.7'))}"),
     ]
     if auth_method == AUTH_API_TOKEN:
@@ -300,13 +309,11 @@ ADD_STATES = {
     AUTH_API_TOKEN: [
         AdminStates.add_server_name,
         AdminStates.add_server_url,
-        AdminStates.add_server_inbound_group,
         AdminStates.add_server_api_token,
     ],
     AUTH_LOGIN_PASSWORD: [
         AdminStates.add_server_name,
         AdminStates.add_server_url,
-        AdminStates.add_server_inbound_group,
         AdminStates.add_server_login,
         AdminStates.add_server_password,
     ],
@@ -344,7 +351,8 @@ def _inbound_group_display(server_data: dict) -> str:
 def _connection_success_text(server_data: dict, stats: dict) -> str:
     traffic = format_traffic(stats.get('total_traffic_bytes', 0))
     return (
-        _tr('servers.connection_success_text.1', p0=f"{stats.get('online_clients', 0)}", p1=f'{traffic}', p2=f'{_inbound_group_display(server_data)}')
+        f"✅ Подключение к панели проверено.\nОнлайн: {stats.get('online_clients', 0)}. Трафик: {traffic}.\n\n"
+        'Сохраните сервер, затем отметьте нужные инбаунды для подписок.'
     )
 
 
@@ -818,20 +826,21 @@ async def add_server_save(callback: CallbackQuery, state: FSMContext):
             protocol=server_data.get('protocol', 'https'),
             group_id=data.get('selected_group_id', 1),
             inbound_group_id=server_data.get('inbound_group_id'),
+            selected_inbound_ids=[],
             api_token=server_data.get('api_token'),
             panel_version=server_data.get('panel_version'),
         )
         
         target = await render_admin_dialog(callback.message, state,
-            _tr('servers.add_server_save.2', p0=f"{escape_html(server_data['name'])}", p1=f"{escape_html(server_data.get('protocol', 'https'))}", p2=f"{escape_html(server_data['host'])}", p3=f"{server_data['port']}", p4=f"{escape_html(server_data['web_base_path'])}", p5=f'{_inbound_group_display(server_data)}')
+            f"✅ Сервер <b>{escape_html(server_data['name'])}</b> добавлен. Выберите инбаунды для подписок."
         )
         
         # Show the server in a second
         await callback.answer(_tr('servers.add_server_save.3'))
         
-        # Redirect to view the new server
-        # Redirect to view the new server
-        await render_server_view(target, server_id, state)
+        # A new server starts with no allowed inbounds until this draft is saved.
+        from .server_inbounds import open_server_inbound_selection
+        await open_server_inbound_selection(target, state, server_id)
         
     except Exception as e:
         logger.error(f"Ошибка добавления сервера: {e}")

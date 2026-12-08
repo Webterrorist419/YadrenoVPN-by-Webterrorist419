@@ -36,7 +36,7 @@ MAX_SUMMARY_PROBLEMS = 3
 _requests: dict[tuple, asyncio.Task] = {}
 _CONNECTION_FIELDS = (
     'id', 'protocol', 'host', 'port', 'web_base_path', 'login', 'password',
-    'api_token', 'inbound_group_id', 'is_active',
+    'api_token', 'inbound_group_id', 'selected_inbound_ids', 'is_active',
 )
 
 

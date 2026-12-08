@@ -6,10 +6,13 @@ from bot.services.panels.http import PanelResponse
 
 def list_panels() -> list[dict]:
     from database.requests import get_all_servers
+    from core.inbound_selection import parse_inbound_ids
     return [{
         'server_id': row['id'], 'name': row['name'], 'panel_type': '3x-ui',
         'panel_version': row.get('panel_version'), 'is_active': bool(row['is_active']),
         'inbound_group_id': row.get('inbound_group_id'),
+        'selected_inbound_ids': (None if row.get('selected_inbound_ids') is None
+                                 else sorted(parse_inbound_ids(row['selected_inbound_ids']))),
     } for row in get_all_servers()]
 
 

@@ -168,6 +168,7 @@ def bind_panel_subscription(*, user_id: int, endpoint: str, group_id: int,
     """Reserve the complete subscription as ordinary keys and enqueue their renames."""
     from bot.utils.panel_email import generate_unique_panel_email
     from core.panel_identity import physical_panel_key
+    from core.inbound_selection import same_inbound_scope
     from .db_keys import _allocate_key_custom_name_with_conn
 
     names = {item['record']['email'].casefold() for item in members}
@@ -188,7 +189,7 @@ def bind_panel_subscription(*, user_id: int, endpoint: str, group_id: int,
                                    'WHERE s.id = ? AND g.group_id = ? AND s.is_active = 1',
                                    (selected['id'], group_id)).fetchone()
             if (not current or physical_panel_key(dict(current)) != endpoint or
-                    current['inbound_group_id'] != selected['inbound_group_id']):
+                    not same_inbound_scope(dict(current), selected)):
                 raise CoreError('subscription_group_unavailable')
         existing = _panel_subscription_keys(conn, endpoint, sub_ids, names)
         if any(row['user_id'] != user_id for row in existing):

@@ -460,6 +460,7 @@ def _build_server_data_from_key(key: Dict[str, Any]) -> Dict[str, Any]:
         "panel_version": key.get("panel_version"),
         "panel_checked_at": key.get("panel_checked_at"),
         "inbound_group_id": key.get("inbound_group_id"),
+        "selected_inbound_ids": key.get("selected_inbound_ids"),
     }
 
 
@@ -821,6 +822,10 @@ async def _ensure_subscription_keys_on_server_impl(
             if not target_ids and not (state and state.disabled_inbound_ids):
                 if dry_run:
                     stats["deleted"] = len(out_of_scope_before)
+                if getattr(client, 'selected_inbound_ids', None) == frozenset():
+                    stats['skipped'] = int(not stats['deleted'])
+                    stats['ok'] = int(stats['errors'] == 0)
+                    return stats
                 stats["errors"] += 1
                 stats["ok"] = 0
                 return stats

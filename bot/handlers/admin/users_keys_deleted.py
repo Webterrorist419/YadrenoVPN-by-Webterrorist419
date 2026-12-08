@@ -705,4 +705,5 @@ def _build_server_data(key: dict) -> dict:
         'panel_version': key.get('panel_version'),
         'panel_checked_at': key.get('panel_checked_at'),
         'inbound_group_id': key.get('inbound_group_id'),
+        'selected_inbound_ids': key.get('selected_inbound_ids'),
     }

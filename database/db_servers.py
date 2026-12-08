@@ -21,11 +21,13 @@ __all__ = [
     'update_server_panel_info',
     'delete_server',
     'toggle_server_active',
+    'set_server_inbound_selection',
 ]
 
 SERVER_SELECT_FIELDS = """
     id, name, host, port, web_base_path, login, password, is_active, protocol,
-    api_token, panel_version, panel_checked_at, inbound_group_id, max_users
+    api_token, panel_version, panel_checked_at, inbound_group_id, max_users,
+    selected_inbound_ids
 """
 
 def get_all_servers() -> List[Dict[str, Any]]:
@@ -90,6 +92,7 @@ def add_server(
     api_token: Optional[str] = None,
     panel_version: Optional[str] = None,
     inbound_group_id: Optional[int] = None,
+    selected_inbound_ids=None,
 ) -> int:
     """
     Adds a new VPN server.
@@ -106,6 +109,7 @@ def add_server(
         api_token: Existing 3X-UI Bearer token, if provided by the administrator
         panel_version: Version detected during the connection test
         inbound_group_id: optional virtual inbound group on this physical panel
+        selected_inbound_ids: fixed ID allowlist; None retains the legacy scope
         
     Returns:
         ID of the created server
@@ -119,12 +123,13 @@ def add_server(
             INSERT INTO servers (
                 name, host, port, web_base_path, login, password, is_active,
                 protocol, api_token, panel_version, panel_checked_at,
-                inbound_group_id
+                inbound_group_id, selected_inbound_ids
             )
-            VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
         """, (
             name, host, port, web_base_path, login, password, protocol,
             api_token, panel_version, panel_checked_at, inbound_group_id,
+            _serialize_inbound_selection(selected_inbound_ids),
         ))
         server_id = cursor.lastrowid
         
@@ -136,6 +141,11 @@ def add_server(
         
         logger.info(f"Добавлен сервер: {name} (ID: {server_id}, группа: {group_id})")
         return server_id
+
+def _serialize_inbound_selection(value):
+    from core.inbound_selection import serialize_inbound_ids
+    return serialize_inbound_ids(value)
+
 
 def update_server(server_id: int, **fields) -> bool:
     """
@@ -151,9 +161,11 @@ def update_server(server_id: int, **fields) -> bool:
     allowed_fields = {
         'name', 'host', 'port', 'web_base_path', 'login', 'password',
         'is_active', 'protocol', 'api_token', 'panel_version',
-        'panel_checked_at', 'inbound_group_id',
+        'panel_checked_at', 'inbound_group_id', 'selected_inbound_ids',
     }
     fields = {k: v for k, v in fields.items() if k in allowed_fields}
+    if 'selected_inbound_ids' in fields:
+        fields['selected_inbound_ids'] = _serialize_inbound_selection(fields['selected_inbound_ids'])
     
     if not fields:
         return False
@@ -171,6 +183,22 @@ def update_server(server_id: int, **fields) -> bool:
         if success:
             logger.info(f"Обновлён сервер ID {server_id}: {list(fields.keys())}")
         return success
+
+def set_server_inbound_selection(server_id: int, inbound_ids, *, expected: dict) -> bool:
+    """Commit a fixed ID allowlist only if the panel/scope has not changed."""
+    from core.inbound_selection import same_inbound_scope, serialize_inbound_ids
+    serialized = serialize_inbound_ids(inbound_ids)
+    if serialized is None:
+        raise ValueError('An explicit inbound selection is required')
+    with get_db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('SELECT * FROM servers WHERE id = ?', (server_id,)).fetchone()
+        if row is None or not same_inbound_scope(dict(row), expected):
+            return False
+        conn.execute('UPDATE servers SET selected_inbound_ids = ?, inbound_group_id = NULL WHERE id = ?',
+                     (serialized, server_id))
+        return True
+
 
 def update_server_api_token(server_id: int, token: Optional[str]) -> bool:
     """

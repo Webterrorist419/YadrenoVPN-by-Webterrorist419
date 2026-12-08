@@ -60,6 +60,7 @@ def server_view_kb(server_id: int, is_active: bool, show_group_button: bool=Fals
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text=_tr('admin_servers.server_view_kb.1'), callback_data=f'admin_server_edit:{server_id}'))
     builder.row(InlineKeyboardButton(text='⚖️ Лимит пользователей', callback_data=f'admin_server_capacity:{server_id}'))
+    builder.row(InlineKeyboardButton(text='☑️ Инбаунды подписки', callback_data=f'admin_server_inbounds:{server_id}'))
     toggle_text = _tr('admin_servers.server_view_kb.2') if is_active else _tr('admin_servers.server_view_kb.3')
     builder.row(InlineKeyboardButton(text=toggle_text, callback_data=f'admin_server_toggle:{server_id}'))
     if show_group_button:
@@ -67,6 +68,52 @@ def server_view_kb(server_id: int, is_active: bool, show_group_button: bool=Fals
     builder.row(InlineKeyboardButton(text=_tr('admin_servers.server_view_kb.5'), callback_data=f'admin_server_delete:{server_id}'))
     builder.row(back_button('admin_servers'), home_button())
     return builder.as_markup()
+
+INBOUNDS_PER_PAGE = 12
+
+
+def server_inbounds_kb(token: str, inbounds: list[dict], selected_ids, page: int = 0,
+                       *, busy: bool = False, loaded: bool = True) -> InlineKeyboardMarkup:
+    """Checkboxes select a snapshot of IDs; selecting all is never a wildcard."""
+    builder = InlineKeyboardBuilder()
+    prefix = f'asi:{token}:'
+    if not busy:
+        selected = set(selected_ids or [])
+        pages = max(1, (len(inbounds) + INBOUNDS_PER_PAGE - 1) // INBOUNDS_PER_PAGE)
+        page = max(0, min(page, pages - 1))
+        for item in inbounds[page * INBOUNDS_PER_PAGE:(page + 1) * INBOUNDS_PER_PAGE]:
+            check = '✅' if item['id'] in selected else '⬜'
+            name = ' '.join(str(item.get('remark') or '').split())
+            detail = f"ID {item['id']} · {str(item.get('protocol') or '—').upper()} · {item.get('port') or '—'}"
+            if item.get('node_id'):
+                detail += f" · узел {item['node_id']}"
+            if name:
+                detail += f' · {name}'
+            if item.get('missing'):
+                detail += ' · не найден'
+            elif item.get('ignored'):
+                detail += ' · 🚫'
+            elif not item.get('available', True):
+                detail += ' · ⏸'
+            builder.row(InlineKeyboardButton(text=f'{check} {detail[:100]}',
+                                             callback_data=prefix + f"t:{item['id']}"))
+        if pages > 1:
+            nav = []
+            if page:
+                nav.append(InlineKeyboardButton(text='◀️', callback_data=prefix + f'p:{page - 1}'))
+            nav.append(InlineKeyboardButton(text=f'{page + 1}/{pages}', callback_data='noop'))
+            if page < pages - 1:
+                nav.append(InlineKeyboardButton(text='▶️', callback_data=prefix + f'p:{page + 1}'))
+            builder.row(*nav)
+        if loaded:
+            builder.row(InlineKeyboardButton(text='✅ Отметить все', callback_data=prefix + 'all'),
+                        InlineKeyboardButton(text='⬜ Снять все', callback_data=prefix + 'none'))
+        builder.row(InlineKeyboardButton(text='🔄 Обновить список', callback_data=prefix + 'refresh'))
+        if loaded:
+            builder.row(InlineKeyboardButton(text=f'💾 Сохранить ({len(selected)})', callback_data=prefix + 'save'))
+    builder.row(InlineKeyboardButton(text='⬅️ Назад', callback_data=prefix + 'back'))
+    return builder.as_markup()
+
 
 def server_groups_kb(server_id: int, all_groups: List[Dict[str, Any]], selected_group_ids: List[int]) -> InlineKeyboardMarkup:
     """

@@ -58,7 +58,7 @@ class DatabaseTests(unittest.TestCase):
     def test_schema_and_repeat_migration(self):
         run_migrations()
         with connection.get_db() as conn:
-            self.assertEqual(conn.execute('SELECT version FROM schema_version').fetchone()[0], 136)
+            self.assertEqual(conn.execute('SELECT version FROM schema_version').fetchone()[0], 137)
             self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(), [])
         self.assertEqual(server_capacity(1)['limit'], 0)
 

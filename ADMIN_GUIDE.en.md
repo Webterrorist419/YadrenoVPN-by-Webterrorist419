@@ -82,39 +82,55 @@ reachable, and restarting the bot is unnecessary.
 
 If the check fails, the saved settings remain unchanged and your entries remain
 in the editor: correct them and save again. **❌ Отмена (Cancel)**, leaving the
-editor or restarting the bot discards unsaved changes. Name and virtual
-inbound-group changes can be saved while the panel is unavailable. Changing the
+editor or restarting the bot discards unsaved changes. Name changes can be saved while the panel is unavailable. Changing the
 connection preserves existing keys' association with this server; it does not
 itself transfer panel data to a new VPS.
 
-### Virtual inbound groups
+### Subscription inbound selection
 
-One physical 3X-UI panel can be added as several virtual servers, each with its own inbound set. In the add-server wizard, after the URL, enter only the group number without hyphens, such as `1` or `2`. This field is optional: **⏭ Пропустить (Skip)** keeps the ordinary mode, where the server uses all eligible inbounds. You can change the group in the server card or clear it with **🌐 Все inbound’ы (All inbounds)**.
+Open **Серверы (Servers) → the server → ☑️ Инбаунды подписки (Subscription inbounds)**.
+The bot loads each inbound's ID, protocol, port, remark and node from 3x-ui.
+Tick the required rows and press **💾 Сохранить (Save)**. Long lists have several
+pages; selections survive page changes. **⬅️ Назад (Back)** discards the draft.
 
-Configure the group in the panel under:
-**3X-UI → Inbounds → edit the connection → «Расширенный шаблон» (Advanced template) → «Всё» (All) → the `"tag"` field**.
+The bot stores numerical IDs in its own database. No panel `tag` edits are
+needed, and renaming an inbound does not change the selection. Each logical
+server entry has its own list, including entries sharing one physical panel.
+The same inbound can be selected in several entries.
 
-Modify only the end of the existing `tag`, adding `--1`, `--2`, `--3` and so on. For example:
+**✅ Отметить все (Select all)** selects only the currently loaded inbounds.
+New panel inbounds are never added automatically. **🔄 Обновить список (Refresh)**
+retains existing choices and leaves new rows unchecked. After deleting and
+recreating an inbound, check its new ID and save the selection again. Missing
+selected IDs remain visible so they can be unchecked; the bot never substitutes
+other inbounds for them.
 
-```json
-"tag": "in-443-tcp--1"
-```
+Saving immediately reconciles subscriptions issued by the bot for this server:
+checked inbounds are added and unchecked ones are removed. Creation, replacement
+and background synchronization use the same list. Temporary panel errors leave
+the selection saved for automatic reconciliation retries. Customers must refresh
+the subscription in their VPN app to receive the new connection set.
 
-An inbound can belong to several virtual servers. Append a continuous sequence of markers: `in-443-tcp--1--2` belongs to groups 1 and 2. When adding, removing or moving membership, preserve the original `tag` prefix and other group numbers; replace only the relevant marker. Do not repeat markers, and check that all final panel `tag` values remain unique before saving.
+**⬜ Снять все (Clear all)** can save an empty list. Existing subscriptions then
+have no connections, and new key issuance on this server is unavailable. An empty
+list never means all inbounds. Newly added servers start empty and immediately
+open the checkbox selector.
 
-Do not use a single-hyphen suffix such as `-1`: it can overlap with automatically generated 3X-UI tags and is not recognized as a group. Technical `tag` markers are not displayed in connection names shown to users.
+Disabled inbounds or nodes have a **⏸** marker. If their IDs remain selected,
+existing client memberships and term updates are retained until they are enabled
+again in the panel. The bot never enables them itself. Unchecked IDs are detached
+even while disabled. The `--!` prefix at the beginning of **Remark** still excludes
+an inbound; its **🚫** row cannot be selected until the prefix is removed.
 
-Excluding an inbound from user subscriptions is separate: put `--!` at the beginning of **Remark**, not in `tag`. If Remark starts with `--!` after leading spaces, the inbound is excluded regardless of its group markers. The bot detaches existing clients during the next successful full synchronization, usually within 30 minutes. After removing `--!`, an enabled inbound in the appropriate group is added back to active keys.
-
-Disabling an inbound normally in 3X-UI preserves client bindings: the panel itself stops including it in subscriptions. Renewals and limit changes continue to apply, so customers retain current expiry dates and limits when it is enabled again. The bot does not enable an inbound or its node itself. Customers must refresh their subscription in their VPN app to see the new connection set.
-
-The connection check verifies the panel and API, but does not require an inbound for the specified group to exist yet. An empty group can be saved, but key issuance will not complete until the `tag` configuration is corrected.
+Existing servers retain their previous all-inbound or `tag` group scope after
+upgrading. The first checkbox save replaces that scope with an explicit ID list
+and clears the old group setting.
 
 ### MTProto in the shared subscription
 
 On 3X-UI version 3.5.0 or later, MTProto can join the same shared subscription as ordinary VPN protocols. No separate plan or issuance is needed: the user keeps the existing subscription URL, and the panel adds `tg://proxy` with an individual key.
 
-Create and enable an MTProto inbound in 3X-UI. The bot attaches existing subscriptions during the next synchronization. On supported versions 3.3.x–3.4.x, MTProto is outside the target topology; from 3.5.0 onward it is included automatically. To exclude an inbound from subscriptions, add the standard `--!` prefix to its name.
+Create and enable an MTProto inbound in 3X-UI, then select its ID in the inbound checkboxes. The bot attaches existing subscriptions when the selection is saved. On supported versions 3.3.x–3.4.x, MTProto is outside the target topology; from 3.5.0 onward it can join the shared subscription. To exclude it, uncheck its row or add the standard `--!` prefix to its name.
 
 ## IP address or device limits
 

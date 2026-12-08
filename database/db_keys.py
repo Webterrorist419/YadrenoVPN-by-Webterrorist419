@@ -95,7 +95,7 @@ def get_vpn_key_by_id(key_id: int) -> Optional[Dict[str, Any]]:
                 COALESCE((SELECT value FROM settings WHERE key = 'base_currency'), 'RUB') AS base_currency,
                 s.name as server_name, s.host, s.port, s.web_base_path,
                 s.login, s.password, s.protocol, s.api_token,
-                s.panel_version, s.panel_checked_at, s.inbound_group_id,
+                s.panel_version, s.panel_checked_at, s.inbound_group_id, s.selected_inbound_ids,
                 s.is_active as server_active,
                 u.telegram_id, u.username, u.is_banned
             FROM vpn_keys vk
@@ -452,8 +452,8 @@ def get_active_keys_for_monthly_traffic_reset() -> List[Dict[str, Any]]:
 
 
 
-def get_all_panel_sync_keys() -> List[Dict[str, Any]]:
-    """Return all panel-linked keys on active servers, including expired keys."""
+def get_all_panel_sync_keys(*, server_id: Optional[int] = None, include_inactive: bool = False) -> List[Dict[str, Any]]:
+    """Return linked keys, optionally targeting one manual server operation."""
     with get_db() as conn:
         cursor = conn.execute("""
             SELECT
@@ -472,8 +472,9 @@ def get_all_panel_sync_keys() -> List[Dict[str, Any]]:
             JOIN servers s ON vk.server_id = s.id
             JOIN users u ON vk.user_id = u.id
             WHERE vk.panel_email IS NOT NULL
-              AND s.is_active = 1
-        """)
+              AND (? OR s.is_active = 1)
+              AND (? IS NULL OR s.id = ?)
+        """, (int(include_inactive), server_id, server_id))
         return [dict(row) for row in cursor.fetchall()]
 
 
