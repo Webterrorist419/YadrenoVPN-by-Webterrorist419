@@ -5,6 +5,7 @@ import time
 from contextlib import nullcontext
 
 from core.results import CoreError
+from core.tariff_terms import first_use_ms, is_compatible_server
 from .connection import get_db
 from .db_extension_core import (
     build_extension_core_request_fingerprint, claim_extension_core_operation,
@@ -55,6 +56,7 @@ def apply_extension_key_plan(*, extension_id, idempotency_key, user_id, operatio
             raise CoreError('access_denied')
         tariff = get_extension_key_tariff(selection, _conn=conn)
         days = int(tariff.get('duration_days') or 0)
+        delayed = first_use_ms(tariff)
         traffic_limit = int(tariff.get('traffic_limit_gb') or 0) * 1024**3
         before = None
         if operation == 'renew_key':
@@ -73,6 +75,8 @@ def apply_extension_key_plan(*, extension_id, idempotency_key, user_id, operatio
             conn.execute('DELETE FROM key_entitlements WHERE key_id=?', (key_id,))
         elif operation == 'issue_key':
             servers = get_active_servers_by_group(tariff['group_id'])
+            if delayed:
+                servers = [server for server in servers if is_compatible_server(server)]
             if server_id is None:
                 if len(servers) != 1:
                     raise CoreError('server_selection_required' if servers else 'server_unavailable')
@@ -80,7 +84,7 @@ def apply_extension_key_plan(*, extension_id, idempotency_key, user_id, operatio
             if not any(server['id'] == server_id for server in servers):
                 raise CoreError('server_unavailable')
             key_id = _create_initial_vpn_key_with_conn(
-                conn, user_id, tariff['id'], days, traffic_limit)
+                conn, user_id, tariff['id'], days, traffic_limit, first_use_duration_ms=delayed)
             set_custom_key_overrides_with_conn(conn, key_id, tariff)
         else:
             raise ValueError('unsupported key grant operation')

@@ -47,7 +47,7 @@
   "app.phoneMissing": "Not specified",
   "app.telegramConnected": "Linked",
   "app.telegramUnlinked": "Not linked",
-  "app.mergeWarning": "Your accounts in this service will be merged. The phone number and password from the transferred account will replace the existing website login credentials for the account linked to Telegram.",
+  "app.mergeWarning": "The website will transfer your balance, subscriptions and sign-in credentials to the account linked to Telegram.",
   "app.telegramLink": "Link Telegram",
   "app.telegramLinked": "Telegram is linked",
   "app.openTelegram": "Open Telegram",

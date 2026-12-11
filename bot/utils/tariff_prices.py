@@ -100,7 +100,11 @@ def format_tariff_price_display(
 
     prices: list[str] = []
     displayed_currencies: set[str] = set()
-    if display_config.show_base:
+    sale_currency = price.get('sale_currency')
+    if sale_currency and price.get('sale_price_minor') is not None:
+        prices.append(format_money_minor(price['sale_price_minor'], sale_currency))
+        displayed_currencies.add(sale_currency)
+    if display_config.show_base and base not in displayed_currencies:
         prices.append(format_money_minor(price_minor, base))
         displayed_currencies.add(base)
 

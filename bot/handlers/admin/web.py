@@ -7,11 +7,7 @@ from bot.utils.admin import is_admin
 from bot.utils.text import escape_html, safe_edit_or_send
 from core.administration import web_diagnostics
 
-from bot.handlers.admin.web_verification import router as verification_router
-from bot.keyboards.admin_web_verification import SERVICE_LABELS
-
 router = Router()
-router.include_router(verification_router)
 
 
 async def _allowed(callback):
@@ -25,16 +21,18 @@ async def _screen(callback, state):
     await state.clear()
     result = web_diagnostics(getattr(callback.bot, 'runtime_application', None))
     origin = escape_html(result['public_origin']) if result['configured'] else _tr('web.screen.1')
-    verification = result['verification']
-    verification_status = _tr('web.screen.2') if verification['available'] else _tr('coupons.render_purchase_settings.2')
-    if verification['enabled'] and not verification['configured']:
-        verification_status = _tr('web.screen.3')
-    service = SERVICE_LABELS.get(verification['method'], _tr('web.screen.4'))
+    recovery = result['recovery_email']
+    recovery_status = 'включено' if recovery['available'] else 'выключено'
+    smtp_status = 'настроен' if recovery['configured'] else 'нужны параметры RECOVERY_SMTP в config.py'
     publication = result['ui']
     ui = {'not_published': _tr('web.screen.5'), 'unavailable': _tr('web.screen.6')}.get(publication['state'])
     if ui is None:
         ui = '<code>' + escape_html(publication['build_id'][:12]) + _tr('web.screen.7') + escape_html(publication['customization_version']) + '</code>'
-    text = (_tr('web.screen.8', p0=f'{origin}', p1=f"{(_tr('groups.build_group_view_text.3') if result['enabled'] else _tr('groups.build_group_view_text.4'))}", p2=f'{ui}', p3=f'{verification_status}', p4=f'{service}', p5=f"{(_tr('groups.build_group_view_text.3') if result['telegram_login']['enabled'] else _tr('groups.build_group_view_text.4'))}"))
+    web_status = 'включён' if result['enabled'] else 'выключен'
+    telegram_status = 'включён' if result['telegram_login']['enabled'] else 'выключен'
+    text = (f'<b>Сайт и мини-приложение</b>\n\nАдрес: {origin}\nСайт: {web_status}\n'
+            f'Интерфейс: {ui}\nВосстановление по почте: {recovery_status}\nSMTP: {smtp_status}\n'
+            f'Вход через Telegram на сайте: {telegram_status}')
     if result['error'] == 'web_setup_recovery_failed':
         text += _tr('web.screen.9')
     elif result['error']:
@@ -84,3 +82,22 @@ async def switch_telegram_login(callback, state):
     set_setting('web_telegram_login_enabled', value)
     await _screen(callback, state)
     await callback.answer(_tr('web.switch_web.2'))
+
+
+@router.callback_query(F.data.in_({'admin_web_recovery:0', 'admin_web_recovery:1'}))
+async def switch_email_recovery(callback, state):
+    if not await _allowed(callback):
+        return
+    from core.email_recovery import configuration
+    from database.connection import get_db
+    enable = callback.data.endswith(':1')
+    if enable and configuration() is None:
+        await callback.answer('Сначала укажите параметры SMTP в config.py и перезапустите бота.', show_alert=True)
+        return
+    with get_db() as conn:
+        conn.execute("""INSERT INTO settings(key,value) VALUES ('web_recovery_email_enabled',?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (str(int(enable)),))
+        if not enable:
+            conn.execute('DELETE FROM account_email_tokens')
+    await _screen(callback, state)
+    await callback.answer('Настройка сохранена.')

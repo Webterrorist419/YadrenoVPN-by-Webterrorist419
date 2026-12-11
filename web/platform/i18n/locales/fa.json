@@ -47,7 +47,7 @@
   "app.phoneMissing": "مشخص نشده است",
   "app.telegramConnected": "متصل شده",
   "app.telegramUnlinked": "متصل نشده",
-  "app.mergeWarning": "حساب‌ها ادغام می‌شوند. شمارهٔ تلفن و رمز عبور حساب مبدأ جایگزین اطلاعات قبلی ورود به سایت برای حساب مرتبط با Telegram خواهند شد.",
+  "app.mergeWarning": "وب‌سایت موجودی، اشتراک‌ها و اطلاعات ورود شما را به حساب متصل به تلگرام منتقل می‌کند.",
   "app.telegramLink": "اتصال Telegram",
   "app.telegramLinked": "Telegram متصل شد",
   "app.openTelegram": "تلگرام را باز کنید",

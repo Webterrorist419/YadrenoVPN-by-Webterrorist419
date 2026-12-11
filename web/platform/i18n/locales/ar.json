@@ -47,7 +47,7 @@
   "app.phoneMissing": "غير محدد",
   "app.telegramConnected": "مربوط",
   "app.telegramUnlinked": "غير مرتبط",
-  "app.mergeWarning": "سيتم دمج الحسابات. سيحل رقم الهاتف وكلمة المرور للحساب المنقول محل بيانات تسجيل الدخول السابقة إلى الموقع للحساب المرتبط بـ Telegram.",
+  "app.mergeWarning": "سينقل الموقع رصيدك واشتراكاتك وبيانات تسجيل الدخول إلى الحساب المرتبط بتيليجرام.",
   "app.telegramLink": "ربط Telegram",
   "app.telegramLinked": "تم ربط التليجرام",
   "app.openTelegram": "فتح Telegram",

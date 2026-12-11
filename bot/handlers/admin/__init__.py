@@ -31,6 +31,7 @@ from bot.handlers.admin.groups import router as groups_router
 from bot.handlers.admin.support import router as support_router
 from bot.handlers.admin.web import router as web_router
 from bot.handlers.admin.customization_reset import router as customization_reset_router
+from bot.handlers.admin.account_retention import router as account_retention_router
 
 admin_router = Router()
 
@@ -62,4 +63,5 @@ admin_router.include_router(promotions_router)
 admin_router.include_router(coupons_router)
 admin_router.include_router(coupon_generator_router)
 admin_router.include_router(customization_reset_router)
+admin_router.include_router(account_retention_router)
 

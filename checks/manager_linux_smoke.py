@@ -36,7 +36,7 @@ def main():
     (source / 'config.py.example').write_text('RETRY_CONFIG={"max_attempts":3}\n')
     (source / 'database/migrations.py').write_text('''
 import os, sqlite3
-def run_migrations():
+def run_migrations(*, snapshot=True):
     with sqlite3.connect(os.environ['YADRENO_DATABASE_PATH']) as conn:
         conn.execute('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT)')
 ''')

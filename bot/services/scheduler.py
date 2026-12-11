@@ -852,6 +852,12 @@ async def run_daily_tasks(bot: Bot) -> None:
             
             await asyncio.sleep(seconds_to_wait)
 
+            try:
+                from bot.services.account_retention import run_due as run_account_retention
+                await run_account_retention()
+            except Exception as error:
+                logger.warning('Очистка неактивных аккаунтов отложена (%s)', type(error).__name__)
+
             # File retention must not depend on Telegram/network availability.
             try:
                 from core.extensions.operations import cleanup_operation_receipts
@@ -1071,6 +1077,8 @@ async def sync_traffic_stats(
     
     servers = list(servers) if servers is not None else get_all_servers()
     collection = snapshots or await collect_server_snapshots(keys, servers)
+    from bot.services.panel_terms import save_observations
+    save_observations(keys, collection)
     for server_id, error in collection.errors.items():
         logger.warning(
             "Traffic synchronization skipped server %s: %s",

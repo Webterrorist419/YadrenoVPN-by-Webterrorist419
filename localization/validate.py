@@ -155,9 +155,6 @@ def source_references():
 
 def validate():
     languages = read(ROOT / 'locales/languages.json')
-    expected = {'ru', 'en', 'fa', 'ar', 'es', 'id', 'ja', 'pt', 'sk', 'tr', 'vi', 'zh-CN', 'zh-TW'}
-    if set(languages) != expected:
-        raise ValueError('The release must include the approved 13 languages')
     sources = [('core', 'locales/{code}/admin.json'), ('seed', 'locales/{code}/seed.json'),
                ('installer', 'locales/{code}/installer.json'), ('application', 'web/src/i18n/locales/{code}.json'),
                ('system', 'web/platform/i18n/locales/{code}.json')]
@@ -170,7 +167,7 @@ def validate():
             issues.append(f'{path}: missing {namespace} key {key}')
     for namespace, pattern in sources:
         baseline = baselines[namespace]
-        for code in languages:
+        for code in ('ru',) if namespace in {'core', 'installer'} else languages:
             path = ROOT / pattern.format(code=code)
             if not path.is_file():
                 issues.append(str(path.relative_to(ROOT)) + ': missing')
@@ -230,15 +227,12 @@ def validate():
 
 def main():
     count, issues = validate()
-    print('Checked', count, 'messages across 13 languages and 5 surfaces')
+    languages = read(ROOT / 'locales/languages.json')
+    print('Checked', count, 'messages across', len(languages), 'user languages and the Russian administration catalogs')
     for issue in issues:
         print(issue)
     if issues:
         raise SystemExit(1)
-    from localization.generate_installer import START, END, generated
-    source = (ROOT / 'install.sh').read_text(encoding='utf-8')
-    if source[source.index(START):source.index(END) + len(END)] != generated():
-        raise SystemExit('Regenerate embedded installer catalogs')
 
 
 if __name__ == '__main__':

@@ -21,10 +21,15 @@ def is_tariff_available_for_payment(
         tariff is None
         or tariff.get('system_type') is not None
         or not bool(tariff.get('is_active', 1))
+        or not bool(tariff.get('is_visible', 1))
     ):
         return False
     if key is None:
-        return True
+        from core.tariff_terms import first_use_ms, is_compatible_server
+        return not first_use_ms(tariff) or any(is_compatible_server(server) for server in get_servers_for_key(tariff['id']))
+    from core.tariff_terms import first_use_ms
+    if first_use_ms(tariff) or key.get('first_use_duration_ms'):
+        return False
     if key.get('tariff_id') is None and key.get('id') and key.get('user_id'):
         from database.requests import is_tariff_payment_target_allowed
         return is_tariff_payment_target_allowed(user_id=key['user_id'], tariff_id=tariff['id'], vpn_key_id=key['id'])
@@ -35,13 +40,17 @@ def is_tariff_available_for_payment(
 
 def get_tariffs_for_key_renewal(key: dict):
     """Unknown imported plans are selected from their configured panel groups."""
+    if key.get('first_use_duration_ms'):
+        return []
     if key.get('tariff_id') is not None:
         if key.get('id'):
             from database.requests import get_key_entitlement
             terms = get_key_entitlement(key['id'])
             if terms and get_groups_count() > 1:
-                return get_tariffs_by_group(int(terms['tariff'].get('group_id') or 1))
-        return get_tariffs_for_renewal(key['tariff_id'])
+                return [item for item in get_tariffs_by_group(int(terms['tariff'].get('group_id') or 1))
+                        if is_tariff_available_for_payment(item, key)]
+        from core.tariff_terms import first_use_ms
+        return [item for item in get_tariffs_for_renewal(key['tariff_id']) if not first_use_ms(item)]
     return [tariff for tariff in get_all_tariffs(include_hidden=False) if is_tariff_available_for_payment(tariff, key)]
 
 

@@ -39,17 +39,18 @@ def start_link(session: dict) -> dict:
     if not db.consume_auth_limits([(f"link:{session['user_id']}", 10, 600)], now):
         raise CoreError('rate_limited', retryable=True)
     token = secrets.token_urlsafe(24)
-    db.create_account_link(token_hash=token_hash(token), session_hash=session['token_hash'],
+    reference = secrets.token_urlsafe(24)
+    db.create_account_link(token_hash=token_hash(token), telegram_reference_hash=secret_hash(reference), session_hash=session['token_hash'],
                            user_id=session['user_id'], bot_id=bot_id, now=now)
-    return {'token': token, 'telegram_url': build_telegram_link(username, 'link_' + token),
+    return {'token': token, 'telegram_url': build_telegram_link(username, 'link_' + reference),
             'expires_at': now + 600}
 
 
-def telegram_action(token: str, actor: dict, *, bot_id: int, action: str) -> dict:
+def telegram_action(reference: str, actor: dict, *, bot_id: int, action: str) -> dict:
     require_active()
     if bot_id != installation_bot_id() or type(actor.get('id')) is not int or actor['id'] <= 0:
         raise CoreError('link_invalid')
-    args = {'token_hash': token_hash(token), 'bot_id': bot_id, 'now': int(time.time())}
+    args = {'telegram_reference_hash': token_hash(reference), 'bot_id': bot_id, 'now': int(time.time())}
     if action == 'confirm':
         return db.confirm_account_link_telegram(**args, actor=actor)
     if action == 'cancel':

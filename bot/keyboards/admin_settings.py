@@ -10,6 +10,7 @@ def bot_settings_kb() -> InlineKeyboardMarkup:
     """Keyboard of the bot settings section."""
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text=_tr('admin_settings.bot_settings_kb.2'), callback_data='admin_web'))
+    builder.row(InlineKeyboardButton(text='Очистка неактивных аккаунтов', callback_data='admin_cleanup:open'))
     builder.row(InlineKeyboardButton(text=_tr('admin_settings.bot_settings_kb.3'), callback_data='admin_backup_create'))
     builder.row(InlineKeyboardButton(
         text=_tr('admin_settings.backup_video_guide'),

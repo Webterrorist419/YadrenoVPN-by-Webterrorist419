@@ -47,7 +47,7 @@
   "app.phoneMissing": "指定なし",
   "app.telegramConnected": "連携済み",
   "app.telegramUnlinked": "未連携",
-  "app.mergeWarning": "このサービスのアカウントを統合します。移行元アカウントの電話番号とパスワードが、Telegramと連携したアカウントの既存のサイトログイン情報を置き換えます。",
+  "app.mergeWarning": "残高、サブスクリプション、ログイン情報は、ウェブサイトからTelegramと連携したアカウントに移行されます。",
   "app.telegramLink": "Telegramを連携",
   "app.telegramLinked": "Telegram連携済み",
   "app.openTelegram": "Telegramを開く",

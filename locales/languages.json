@@ -1,6 +1,8 @@
 {
   "ru": {"name": "Русский", "direction": "ltr"},
   "en": {"name": "English", "direction": "ltr"},
+  "de": {"name": "Deutsch", "direction": "ltr"},
+  "fr": {"name": "Français", "direction": "ltr"},
   "fa": {"name": "فارسی", "direction": "rtl"},
   "ar": {"name": "العربية", "direction": "rtl"},
   "es": {"name": "Español", "direction": "ltr"},

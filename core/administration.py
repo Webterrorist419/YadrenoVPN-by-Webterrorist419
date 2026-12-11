@@ -3,7 +3,8 @@
 
 def web_diagnostics(application=None):
     from core.telegram_web_auth import login_settings
-    from core.phone_verification_settings import admin_verification_settings
+    from core.email_recovery import configuration, is_available
+    from database.requests import get_setting
     from core.extensions.registry import inspect_modules
     from runtime.readiness import is_active
     from runtime.application import get_web_setup_error
@@ -18,7 +19,8 @@ def web_diagnostics(application=None):
     return {'api_version': 1, 'core_active': is_active(), 'configured': configured,
             'enabled': enabled, 'public_origin': origin, 'error': error,
             'listener_running': application.web_server is not None if application else None,
-            'verification': admin_verification_settings(),
+            'recovery_email': {'available': is_available(), 'configured': configuration() is not None,
+                               'enabled': get_setting('web_recovery_email_enabled', '0') == '1'},
             'telegram_login': login_settings(),
             'modules': inspect_modules(), 'ui': ui_publication_status(), 'ui_release': release_status()}
 

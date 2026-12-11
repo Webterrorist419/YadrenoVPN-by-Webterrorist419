@@ -2,7 +2,7 @@
 export type Preset = 'clear' | 'signal' | 'friendly';
 export type Theme = 'light' | 'dark';
 export type Route = string;
-export type AccessState = 'active' | 'trial' | 'expiring' | 'expired' | 'traffic' | 'devices' | 'pending' | 'unconfigured' | 'disabled' | 'unknown';
+export type AccessState = 'active' | 'trial' | 'expiring' | 'expired' | 'traffic' | 'devices' | 'pending' | 'unconfigured' | 'disabled' | 'unknown' | 'awaiting_first_use' | 'state_unavailable';
 export type HomeState = AccessState | 'new' | 'loading' | 'offline' | 'unavailable';
 export type PaymentState = 'pending' | 'issuing' | 'ready' | 'refused';
 export interface SubscriptionView {

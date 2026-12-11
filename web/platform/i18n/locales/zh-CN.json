@@ -47,7 +47,7 @@
   "app.phoneMissing": "未指定",
   "app.telegramConnected": "已绑定",
   "app.telegramUnlinked": "未绑定",
-  "app.mergeWarning": "账户将合并。转出账户的手机号和密码将替换与 Telegram 绑定的本服务账户原有的网站登录信息。",
+  "app.mergeWarning": "网站将把您的余额、订阅和登录凭据转移到与 Telegram 绑定的账户。",
   "app.telegramLink": "绑定 Telegram",
   "app.telegramLinked": "Telegram 已绑定",
   "app.openTelegram": "打开 Telegram",

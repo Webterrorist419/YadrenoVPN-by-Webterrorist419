@@ -161,6 +161,9 @@ async def show_key_details(
     if not key:
         await _render_key_action_page(message, 'key_not_found', force_new=not is_callback)
         return
+    if key.get('first_use_duration_ms'):
+        from bot.services.panel_terms import refresh_term
+        key = await refresh_term(key)
     traffic_exhausted = is_traffic_exhausted(key)
     key_active = is_key_active(key)
     if traffic_exhausted:

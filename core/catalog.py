@@ -25,12 +25,20 @@ async def catalog(account, *, key_id=None):
             params = {'key_id': key_id} if key else {'tariff_id': tariff['id']}
             decision = await run_account_action_policies(action, params, account=account, phase='preview')
             price = preview_tariff_price(user_id=account.account_id, tariff=tariff, purpose=purpose, key_id=key_id)
-            item = {name: tariff.get(name) for name in ('id', 'name', 'group_id', 'duration_days', 'traffic_limit_gb', 'max_ips')}
+            from core.tariff_terms import duration, first_use_ms
+            value, unit = duration(tariff)
+            item = {name: tariff.get(name) for name in (
+                'id', 'name', 'description', 'group_id', 'duration_days', 'traffic_limit_gb', 'max_ips',
+                'sale_currency', 'sale_price_minor',
+            )}
+            item.update(duration_value=value, duration_unit=unit, activation_mode='first_use' if first_use_ms(tariff) else 'immediate')
+            available = db.is_tariff_payment_target_allowed(user_id=account.account_id,
+                tariff_id=tariff['id'], vpn_key_id=key_id)
             methods = available_methods(account, offer_intent(account, {'purpose': purpose, 'tariff_id': tariff['id'], 'key_id': key_id}, tariff))
             methods = label_payment_methods(methods, page_key, buttons, account=account, tariff=tariff, price=price, key=key)
             item.update(base_currency=price['base_currency'], nominal_amount_minor=price['nominal_amount_minor'],
                         payable_amount_minor=price['payable_amount_minor'], payment_methods=methods,
-                        available=bool(price['ok'] and decision['decision'] == 'continue' and methods),
+                        available=bool(available and price['ok'] and decision['decision'] == 'continue' and methods),
                         reason=price.get('unavailable_reason') or ('action_unavailable' if decision['decision'] != 'continue'
                                else None if methods else 'payment_method_unavailable'))
             result.append(item)

@@ -10,7 +10,7 @@ import { AccountApi } from './runtime/cache';
 import { customization } from './config';
 import { Surface } from './Surface';
 import type { InstallationPreview } from './preview/contracts';
-import { announceSessionChange, configureStorage, forgetAccounts, logoutPending, observeSessionChange, remember, stored, syncGeneration } from './runtime/storage';
+import { announceSessionChange, configureStorage, forgetAccounts, logoutPending, observeSessionChange, remember, savedTheme, stored, syncGeneration } from './runtime/storage';
 import { observeUiVersion, registerShell, updateShell } from './runtime/versions';
 import type { Preset, Theme } from './model';
 import { loginWithTelegram } from './runtime/telegram-login';
@@ -29,13 +29,13 @@ export function Runtime({ environment }: { environment: Environment }) {
   const [session, setSession] = useState<Session | null>(null);
   const [bootstrap, setBootstrap] = useState<Bootstrap>();
   const [settings, setSettings] = useState<UiSettings>();
-  bindInstallationLanguage(settings?.language ?? customization.language ?? 'ru');
+  bindInstallationLanguage(settings?.language ?? customization.language ?? 'en');
   const [error, setError] = useState<unknown>();
   const [loading, setLoading] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
   const [revision, setRevision] = useState(0);
   const [preset, setPreset] = useState<Preset>('clear');
-  const [theme, setTheme] = useState<Theme>('light');
+  const [theme, setTheme] = useState<Theme>(() => savedTheme());
   const [offline, setOffline] = useState(!navigator.onLine);
   const [cachedAt, setCachedAt] = useState<number>();
   const [attempt, setAttempt] = useState(0);
@@ -92,8 +92,7 @@ export function Runtime({ environment }: { environment: Environment }) {
       if (retainApplication && identity?.account_id === session?.account_id) refresh();
       remember('offline-admin', configuration ? { account: identity!.account_id, configuration } : null);
       if (launch) remember('miniapp-launch', launch);
-      const appearance = stored<{ theme: Theme } | null>(`${identity?.account_id}.appearance`, null);
-      setPreset(presentation.preset); setTheme(appearance?.theme ?? environment.initialTheme ?? presentation.theme);
+      setPreset(presentation.preset); setTheme(savedTheme(identity?.account_id));
       remember('bootstrap', initial); remember('ui-settings', presentation);
       if (identity) {
         const personal = await api.request<Bootstrap>('/bootstrap');
@@ -107,7 +106,7 @@ export function Runtime({ environment }: { environment: Environment }) {
         if (savedBootstrap && savedSettings && identity && identity.expires_at * 1000 > Date.now() && !logoutPending()) {
           const admin = stored<{ account: number; configuration: InstallationPreview } | null>('offline-admin', null);
           setConfiguration(admin?.account === identity.account_id ? admin.configuration : undefined);
-          bindSession(identity); setBootstrap(savedBootstrap); setSettings(savedSettings); setPreset(savedSettings.preset); setTheme(savedSettings.theme); return;
+          bindSession(identity); setBootstrap(savedBootstrap); setSettings(savedSettings); setPreset(savedSettings.preset); setTheme(savedTheme(identity.account_id)); return;
         }
       }
       setError(failure);
@@ -128,10 +127,9 @@ export function Runtime({ environment }: { environment: Environment }) {
     return () => { stop(); window.removeEventListener('account-changed', accountChanged); window.removeEventListener('online', network); window.removeEventListener('offline', network); window.removeEventListener('account-expired', expired); window.removeEventListener('account-cache-used', cached); window.removeEventListener('account-request-succeeded', recovered); };
   }, [api, refresh]);
   useEffect(() => environment.back(path !== 'home' && path !== 'login', back), [environment, path, back]);
-  useEffect(() => environment.observe?.(nextTheme => {
+  useEffect(() => environment.observe?.(() => {
     environmentChanged(value => value + 1);
-    if (nextTheme && !stored(`${session?.account_id}.appearance`, null)) setTheme(nextTheme);
-  }), [environment, session?.account_id]);
+  }), [environment]);
   useEffect(() => { document.documentElement.style.colorScheme = theme; }, [theme]);
   useEffect(() => {
     if (preview) return;
@@ -175,10 +173,11 @@ export function Runtime({ environment }: { environment: Environment }) {
     update: async () => { setUpdating(true); try { await updateShell(); } finally { setUpdating(false); } },
     reload: () => setAttempt(value => value + 1),
     setTheme: nextTheme => {
-      setTheme(nextTheme); remember(`${session?.account_id}.appearance`, { theme: nextTheme });
+      setTheme(nextTheme); savedTheme(session?.account_id, nextTheme);
     },
     authenticated: identity => {
       logoutPending(false); bindSession(identity); remember('ui-settings', settings);
+      setTheme(savedTheme(identity.account_id));
       if (!preview) announceSessionChange(); setStorageRevision(value => value + 1); refresh(); reset('home');
       api.request<Bootstrap>('/bootstrap').then(result => { setBootstrap(result); remember('bootstrap', result); }, setError);
     },
@@ -186,6 +185,7 @@ export function Runtime({ environment }: { environment: Environment }) {
       setLoggingOut(true);
       if (!preview) logoutPending(true);
       try { await api.request('/auth/logout', 'POST'); logoutPending(false); }
+      catch (error) { if (error instanceof ApiError && error.status === 401) logoutPending(false); else throw error; }
       finally { forgetAccounts(); bindSession(null); setConfiguration(undefined); setStorageRevision(value => value + 1); if (!preview) announceSessionChange(); setCachedAt(undefined); reset('login'); setLoggingOut(false); }
     },
   };

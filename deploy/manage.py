@@ -316,7 +316,7 @@ def stop(instance):
 
 
 def migrate(instance, app=None, database=None, venv=None):
-    as_user(instance, ['-c', 'from database.migrations import run_migrations; run_migrations()'],
+    as_user(instance, ['-c', 'from database.migrations import run_migrations; run_migrations(snapshot=False)'],
             app=app, database=database, venv=venv)
 
 
@@ -508,7 +508,10 @@ def restore_db(instance, source):
         if conn.execute('PRAGMA foreign_key_check').fetchone():
             raise ValueError('Нарушена целостность базы')
         version = conn.execute('SELECT version FROM schema_version').fetchone()
-        if not version or not 134 <= version[0] <= 135:
+        declared = ast.parse(no_links(folder / 'app/database/migrations.py').read_text(encoding='utf-8'))
+        limits = {target.id: ast.literal_eval(node.value) for node in declared.body if isinstance(node, ast.Assign)
+                  for target in node.targets if isinstance(target, ast.Name) and target.id in {'INITIAL_VERSION', 'LATEST_VERSION'}}
+        if not version or not limits['INITIAL_VERSION'] <= version[0] <= limits['LATEST_VERSION']:
             raise ValueError('Неподдерживаемая версия базы')
     web_settings = settings(instance)
     stop(instance)
@@ -783,10 +786,13 @@ def remove(instance):
 
 def show():
     print(f"{'Имя':24} {'Язык':7} {'Статус':14} {'Порт':6} Сайт / миниапп")
+    state_labels = {'active': 'работает', 'inactive': 'остановлен', 'failed': 'ошибка',
+                    'activating': 'запускается', 'deactivating': 'останавливается', 'reloading': 'перезагружается'}
     for instance in installed():
         value = metadata(instance)
         state = run(['systemctl', 'is-active', service(instance)], check=False, capture=True).stdout.strip()
-        print(f"{instance:24} {value['language']:7} {state:14} {value['port']:<6} {(value.get('web') or {}).get('domain', '—')}")
+        label = state_labels.get(state, 'неизвестно')
+        print(f"{instance:24} {value['language']:7} {label:14} {value['port']:<6} {(value.get('web') or {}).get('domain', '—')}")
 
 
 def dependencies():
@@ -823,7 +829,7 @@ def interactive():
                     resume_install(instance)
                     continue
                 print('Языки:', ', '.join(json.loads((SOURCE / 'locales/languages.json').read_text())))
-                language = input('Язык пользователей [ru]: ').strip() or 'ru'
+                language = input('Язык пользователей [en]: ').strip() or 'en'
                 admins = [int(item.strip()) for item in input('Telegram ID администраторов через запятую: ').split(',')]
                 token = getpass.getpass('Токен нового бота (скрытый ввод): ').strip()
                 install(instance, language, admins, token, SOURCE)
@@ -883,14 +889,32 @@ def interactive():
             print('Ошибка:', error)
 
 
+class RussianArgumentParser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs, add_help=False)
+        self._positionals.title = 'аргументы'
+        self._optionals.title = 'параметры'
+        self.add_argument('-h', '--help', action='help', help='Показать справку и выйти')
+
+    def format_help(self):
+        return super().format_help().replace('usage:', 'Использование:', 1)
+
+    def format_usage(self):
+        return super().format_usage().replace('usage:', 'Использование:', 1)
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(2, 'Некорректная команда или отсутствуют обязательные параметры. Справка: --help\n')
+
+
 def parser():
-    result = argparse.ArgumentParser(description='YadrenoVPN: локальное управление экземплярами (Ubuntu/Debian, root)')
-    commands = result.add_subparsers(dest='command')
+    result = RussianArgumentParser(description='Локальное управление экземплярами YadrenoVPN (Ubuntu/Debian, root)')
+    commands = result.add_subparsers(dest='command', metavar='КОМАНДА')
     commands.add_parser('deps', help='Установить системные зависимости')
     commands.add_parser('list', help='Список и статус')
     sub = commands.add_parser('install', help='Установка из локальной папки')
-    sub.add_argument('name')
-    sub.add_argument('--language', default='ru')
+    sub.add_argument('name', metavar='ИМЯ')
+    sub.add_argument('--language', default='en', help='Язык пользователей (по умолчанию en)')
     sub.add_argument('--admins', required=True, help='Telegram ID через запятую')
     sub.add_argument('--token-file', type=Path, help='Файл с токеном; без параметра — скрытый ввод')
     sub.add_argument('--source', type=Path, default=SOURCE)

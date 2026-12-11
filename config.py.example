@@ -1,7 +1,15 @@
 import os
 
 # Initial language for a NEW database only. Existing databases retain their language.
-INSTALLATION_LANGUAGE = "ru"
+INSTALLATION_LANGUAGE = "en"
+
+# Почта для восстановления необязательна. После настройки включите её в меню сайта.
+RECOVERY_SMTP_HOST = ""
+RECOVERY_SMTP_PORT = 587
+RECOVERY_SMTP_TLS = "starttls"  # либо "implicit", обычно порт 465
+RECOVERY_SMTP_FROM = ""
+RECOVERY_SMTP_USERNAME = ""
+RECOVERY_SMTP_PASSWORD = ""
 
 # Telegram Bot API Token
 # Получите у @BotFather

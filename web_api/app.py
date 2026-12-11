@@ -38,8 +38,6 @@ def create_app(settings: WebSettings | None = None, *, ui_runtime=None) -> web.A
     from web_api.schemas import openapi
     app.router.add_get('/api/v1/openapi.json', openapi)
     add_routes(app)
-    from web_api.phone_verification import add_routes as add_verification_routes
-    add_verification_routes(app)
     from web_api.account_links import add_routes as add_account_link_routes
     add_account_link_routes(app)
     from web_api.subscription_import import add_routes as add_import_routes

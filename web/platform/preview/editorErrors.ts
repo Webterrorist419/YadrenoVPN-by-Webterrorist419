@@ -1,6 +1,6 @@
-import { text as _tr } from "../i18n/runtime";
+import { text as _tr } from "../i18n/admin";
 import { ApiError } from '../api/client';
-import { errorText } from '../i18n/app';
+import { errorText } from '../i18n/admin';
 
 export type EditorAction = 'submit' | 'apply' | 'state' | 'cancel' | 'resume' | 'new-chat';
 export function connectionError(value: unknown): boolean {

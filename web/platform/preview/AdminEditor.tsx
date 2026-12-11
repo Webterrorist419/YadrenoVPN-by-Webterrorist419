@@ -1,4 +1,4 @@
-import { text as _tr } from "../i18n/runtime";
+import { text as _tr } from "../i18n/admin";
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { ArrowUp, Check, ChevronDown, ChevronUp, Download, Expand, LogOut, Mic, MoreHorizontal, Paperclip, Plus, RefreshCw, Square, Trash2, X } from 'lucide-react';
 import { Button } from '../components/Ui';

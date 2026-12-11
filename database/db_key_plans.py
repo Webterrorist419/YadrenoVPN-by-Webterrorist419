@@ -3,6 +3,10 @@
 
 def apply_key_plan_with_conn(conn, key, tariff, days, traffic_limit_bytes):
     """Extend cumulative quota without resetting identity or usage counters."""
+    from core.results import CoreError
+    from core.tariff_terms import first_use_ms
+    if key['first_use_duration_ms'] or first_use_ms(tariff):
+        raise CoreError('tariff_unavailable')
     current_limit = int(key['traffic_limit'] or 0)
     purchased_limit = max(0, int(traffic_limit_bytes or 0))
     new_limit = (0 if purchased_limit == 0 else

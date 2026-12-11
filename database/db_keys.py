@@ -62,7 +62,8 @@ def get_user_vpn_keys(user_id: int) -> List[Dict[str, Any]]:
     with get_db() as conn:
         cursor = conn.execute("""
             SELECT
-                vk.id, vk.custom_name, vk.expires_at,
+                vk.id, vk.custom_name, vk.expires_at, vk.first_use_duration_ms,
+                vk.panel_term_expiry_ms, vk.panel_term_enabled, vk.panel_term_checked_at,
                 vk.created_at, vk.panel_email, vk.sub_id,
                 t.name as tariff_name, t.duration_days,
                 s.name as server_name, s.id as server_id
@@ -248,18 +249,20 @@ def _create_initial_vpn_key_with_conn(
     user_id: int,
     tariff_id: int,
     days: int,
-    traffic_limit: int = 0
+    traffic_limit: int = 0,
+    *,
+    first_use_duration_ms: int | None = None,
 ) -> int:
     """Creates one draft key inside an existing database transaction."""
     custom_name = _allocate_key_custom_name_with_conn(conn, user_id)
     cursor = conn.execute("""
         INSERT INTO vpn_keys
-        (user_id, tariff_id, custom_name, expires_at, created_at, traffic_limit)
+        (user_id, tariff_id, custom_name, expires_at, created_at, traffic_limit, first_use_duration_ms)
         VALUES (?, ?, ?,
-                CASE WHEN ? = 0 THEN NULL
+                CASE WHEN ? = 0 OR ? IS NOT NULL THEN NULL
                      ELSE datetime('now', '+' || ? || ' days') END,
-                CURRENT_TIMESTAMP, ?)
-    """, (user_id, tariff_id, custom_name, days, days, traffic_limit))
+                CURRENT_TIMESTAMP, ?, ?)
+    """, (user_id, tariff_id, custom_name, days, first_use_duration_ms, days, traffic_limit, first_use_duration_ms))
     return int(cursor.lastrowid)
 
 
@@ -354,6 +357,10 @@ def is_key_active(key: dict) -> bool:
     Returns:
         True if the key is active
     """
+    if key.get('first_use_duration_ms'):
+        from core.tariff_terms import panel_state
+        # A stale/missing panel response must not make a purchased key deletable.
+        return panel_state(key) not in {'expired', 'disabled'}
     from datetime import datetime
     
     # Checking expiration date
@@ -403,7 +410,8 @@ def get_all_active_keys_with_server() -> List[Dict[str, Any]]:
             SELECT
                 vk.id, vk.panel_email, vk.traffic_used, vk.traffic_limit,
                 vk.traffic_notified_pct, vk.custom_name,
-                vk.tariff_id, vk.expires_at, vk.sub_id,
+                vk.tariff_id, vk.expires_at, vk.sub_id, vk.user_id, vk.first_use_duration_ms,
+                vk.panel_term_expiry_ms, vk.panel_term_enabled, vk.panel_term_checked_at,
                 vk.traffic_limit_override, vk.max_ips_override,
                 COALESCE(json_extract(ke.tariff_json, '$.traffic_limit_gb'), t.traffic_limit_gb) AS tariff_traffic_limit_gb,
                 COALESCE(json_extract(ke.tariff_json, '$.max_ips'), t.max_ips) AS tariff_max_ips, COALESCE(json_extract(ke.tariff_json, '$.group_id'), t.group_id) AS tariff_group_id,
@@ -417,7 +425,7 @@ def get_all_active_keys_with_server() -> List[Dict[str, Any]]:
             LEFT JOIN tariff_groups tg ON COALESCE(json_extract(ke.tariff_json, '$.group_id'), t.group_id) = tg.id
             JOIN servers s ON vk.server_id = s.id
             JOIN users u ON vk.user_id = u.id
-            WHERE (vk.expires_at > datetime('now') OR vk.expires_at IS NULL)
+            WHERE (vk.expires_at > datetime('now') OR vk.expires_at IS NULL OR vk.first_use_duration_ms IS NOT NULL)
             AND vk.panel_email IS NOT NULL
             AND s.is_active = 1
         """)
@@ -445,6 +453,7 @@ def get_active_keys_for_monthly_traffic_reset() -> List[Dict[str, Any]]:
             JOIN tariff_groups tg ON tg.id = COALESCE(json_extract(ke.tariff_json, '$.group_id'), t.group_id)
             WHERE (vk.expires_at > datetime('now') OR vk.expires_at IS NULL)
               AND tg.monthly_traffic_reset_enabled = 1
+              AND vk.first_use_duration_ms IS NULL
             ORDER BY vk.id
             """
         )
@@ -459,7 +468,8 @@ def get_all_panel_sync_keys(*, server_id: Optional[int] = None, include_inactive
             SELECT
                 vk.id, vk.panel_email, vk.traffic_used, vk.traffic_limit,
                 vk.traffic_notified_pct, vk.custom_name,
-                vk.tariff_id, vk.expires_at, vk.sub_id,
+                vk.tariff_id, vk.expires_at, vk.sub_id, vk.user_id, vk.first_use_duration_ms,
+                vk.panel_term_expiry_ms, vk.panel_term_enabled, vk.panel_term_checked_at,
                 vk.traffic_limit_override, vk.max_ips_override,
                 COALESCE(json_extract(ke.tariff_json, '$.traffic_limit_gb'), t.traffic_limit_gb) AS tariff_traffic_limit_gb,
                 COALESCE(json_extract(ke.tariff_json, '$.max_ips'), t.max_ips) AS tariff_max_ips, COALESCE(json_extract(ke.tariff_json, '$.group_id'), t.group_id) AS tariff_group_id,
@@ -797,6 +807,8 @@ def get_user_keys_for_display(telegram_id: int) -> List[Dict[str, Any]]:
         cursor = conn.execute("""
             SELECT
                 vk.id, vk.custom_name, vk.expires_at,
+                vk.first_use_duration_ms, vk.panel_term_expiry_ms,
+                vk.panel_term_enabled, vk.panel_term_checked_at,
                 s.name as server_name, s.id as server_id, vk.panel_email,
                 vk.sub_id,
                 vk.traffic_used, vk.traffic_limit,

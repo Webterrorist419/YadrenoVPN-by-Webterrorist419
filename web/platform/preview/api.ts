@@ -9,8 +9,7 @@ export class PreviewApi implements Api {
   async request<T>(path: string, method = 'GET'): Promise<T> {
     if (method !== 'GET') throw new ApiError('preview_only');
     const { installation: config, context } = this;
-    const auth = { phone_format: 'E.164', verification_available: false, verification_required: false, verification_method: 'ucaller' as const,
-      password_recovery_available: false, unverified_phone_warning_required: true };
+    const auth = { email_recovery_available: false, password_recovery_available: true, telegram_login_available: true };
     if (path === '/bootstrap') return { api_version: 1, auth, features: config.features, modules: config.modules ?? [] } as T;
     if (path === '/ui/settings') return { ...config.settings, preset: context.preset, theme: context.theme } as T;
     if (path === '/auth/session') return { account_id: -1, telegram_id: null, source: 'preview', expires_at: 0 } as T;
@@ -45,7 +44,7 @@ export class PreviewApi implements Api {
       base_currency: config.currency, nominal_amount_minor: tariff?.price_minor ?? 0,
       payable_amount_minor: tariff?.price_minor ?? 0, balance_deduct_minor: 0, payment_type: 'preview' };
     else if (route === '/me') result = { account_id: -1, telegram_id: null, get account_name() { return _tr("api.3"); }, first_name: null, username: null,
-      last_name: null, created_at: null, credentials: { present: true, phone: '+12125550123', phone_verified: false } };
+      last_name: null, created_at: null, credentials: { present: true, login: 'demo-user', recovery_email: null, telegram_recovery: true } };
     else if (route.endsWith('/devices')) result = { devices: empty ? [] : [{ id: 'preview-device', get device_model() { return _tr("api.4"); }, device_os: 'Android', last_seen: null }] };
     else if (route.endsWith('/host-candidates')) result = { hosts: empty ? [] : [2, 3].map(id => ({ id, get custom_name() { return _tr("api.5", {p0: id - 1}); }, tariff_name: tariff?.name ?? null })) };
     else if (route.startsWith('/key-operations/')) result = { operation_id: 'preview-operation', key_id: 1, state: context.scenario === 'ready' ? 'completed' : 'pending', result: context.scenario === 'ready' ? { composition: { ok: true, status: 'selection_required' } } : null };

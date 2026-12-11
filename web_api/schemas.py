@@ -44,27 +44,22 @@ PAYMENT_FIELDS = {'order_id': S, 'purpose': S, 'status': S, 'payment_type': NS, 
 SCHEMAS = {
     'Error': obj({'code': S, 'details': {'type': 'object', 'additionalProperties': True},
                   'retryable': B, 'operation_id': S}, ['code', 'details', 'retryable']),
-    'AuthSettings': obj({'phone_format': S, 'verification_available': B, 'verification_required': B,
-                         'verification_method': nullable({'type': 'string', 'enum': ['ucaller', 'smsaero_mobile', 'smsaero_sms']}),
-                         'password_recovery_available': B, 'unverified_phone_warning_required': B,
-                         'telegram_login_available': B}),
-    'PhoneVerification': obj({'challenge_id': S,
-        'method': {'type': 'string', 'enum': ['ucaller', 'smsaero_mobile', 'smsaero_sms']},
-        'state': {'type': 'string', 'enum': ['code_required', 'waiting', 'confirmed', 'failed', 'unknown', 'verified', 'expired']},
-        'send_state': {'type': 'string', 'enum': ['sent', 'failed', 'unknown']},
-        'expires_at': I, 'resend_at': I, 'code_length': NI, 'proof': NS}),
-    'Session': obj({'account_id': I, 'telegram_id': NI, 'source': S, 'expires_at': I, 'csrf': S},
+    'AuthSettings': obj({'telegram_login_available': B, 'email_recovery_available': B, 'password_recovery_available': B}),
+    'Session': obj({'account_id': I, 'telegram_id': NI, 'source': S, 'expires_at': I, 'csrf': S, 'recovery_code': text_bound(32)},
                    ['account_id', 'telegram_id', 'source', 'expires_at']),
     'ModuleAvailability': obj({'module_id': S, 'version': S, 'api_version': I, 'state': S}),
     'Bootstrap': obj({'api_version': I, 'auth': ref('AuthSettings'), 'modules': array(ref('ModuleAvailability')), 'features': obj({name: B for name in
         ('subscriptions', 'trial', 'promotions', 'referrals', 'balance', 'subscription_import', 'support_chat')})}),
     'Profile': obj({'account_id': I, 'telegram_id': NI, 'username': NS, 'first_name': NS, 'last_name': NS,
-        'account_name': NS, 'created_at': NS, 'credentials': obj({'present': B, 'phone': NS, 'phone_verified': B})},
+        'account_name': NS, 'created_at': NS, 'credentials': obj({'present': B, 'login': NS, 'recovery_email': NS,
+                                                                'telegram_recovery': B})},
         ['account_id', 'telegram_id', 'username', 'first_name', 'last_name', 'created_at', 'credentials']),
     'Catalog': obj({'purpose': S, 'subscription_id': NI,
         'groups': array(obj({'id': I, 'name': S})),
-        'tariffs': array(obj({'id': I, 'name': S, 'group_id': I, 'duration_days': I, 'traffic_limit_gb': N,
+        'tariffs': array(obj({'id': I, 'name': S, 'description': S, 'group_id': I, 'duration_days': I,
+            'duration_value': I, 'duration_unit': S, 'activation_mode': S, 'traffic_limit_gb': N,
             'max_ips': I, 'base_currency': S, 'nominal_amount_minor': I, 'payable_amount_minor': I,
+            'sale_currency': NS, 'sale_price_minor': NI,
             'payment_methods': array(METHOD), 'available': B, 'reason': NS}))}),
     'TrialOffer': obj({'eligible': B, 'reason': NS, 'scope': S, 'offer': nullable(obj({
         'offer_id': I, 'tariff_id': NI, 'is_primary': I, 'is_enabled': I, 'created_at': NS, 'updated_at': NS,
@@ -79,6 +74,7 @@ SCHEMAS = {
             'composition': COMPOSITION}, []))}),
     'Subscription': obj({'id': I, 'name': NS, 'tariff_id': I, 'tariff_name': NS,
         'server_id': NI, 'server_name': NS, 'expires_at': NS, 'created_at': NS, 'state': S, 'access_status': S,
+        'first_use_duration_ms': NI,
         'traffic': obj({'used_bytes': NI, 'limit_bytes': NI, 'known': B, 'updated_at': NS, 'source': S}),
         'devices_available': B, 'actions': obj({name: obj({'allowed': B, 'reason': NS}) for name in
             ('key.rename.start', 'key.renew.start', 'key.delete', 'key.configure.start', 'key.replace.start')}),
@@ -201,23 +197,30 @@ route('POST', 'admin/ui/editor/cancel', obj({'status': S, 'response_text': S, 'c
 route('POST', 'admin/ui/editor/new-chat', obj({'status': S, 'response_text': S, 'cancel_button_text': nullable(S),
     'closed_session_id': {'anyOf': [S, I, {'type': 'null'}]}}), obj())
 route('GET', 'auth/settings', ref('AuthSettings'), anonymous=True)
-route('POST', 'auth/register', ref('Session'), obj({'phone': text_bound(64), 'password': text_bound(128),
-    'proof': nullable(text_bound(128)), 'referral_code': nullable(text_bound(128))}, ['phone', 'password']), anonymous=True)
-route('POST', 'auth/login', ref('Session'), obj({'phone': text_bound(64), 'password': text_bound(128)}), anonymous=True)
+LOGIN, PASSWORD, PROOF = text_bound(32), text_bound(128), text_bound(64)
+CODE_RESPONSE = obj({'recovery_code': text_bound(32)})
+ACCEPTED = obj({'accepted': B})
+route('POST', 'auth/register', ref('Session'), obj({'login': LOGIN, 'password': PASSWORD,
+    'confirm_password': PASSWORD, 'accept_terms': B, 'referral_code': nullable(text_bound(128))},
+    ['login', 'password', 'confirm_password', 'accept_terms']), anonymous=True)
+route('POST', 'auth/login', ref('Session'), obj({'login': LOGIN, 'password': PASSWORD}), anonymous=True)
+route('POST', 'auth/legacy/claim', ref('Session'), obj({'phone': text_bound(64), 'current_password': PASSWORD,
+    'login': LOGIN, 'password': PASSWORD, 'accept_terms': B}), anonymous=True)
 route('POST', 'auth/telegram', ref('Session'), obj({'init_data': text_bound(8192)}), anonymous=True)
 route('POST', 'auth/telegram/web/start', obj({'client_id': ID, 'nonce': S, 'expires_at': I}), obj(), anonymous=True)
 route('POST', 'auth/telegram/web/finish', ref('Session'), obj({'id_token': text_bound(16384)}), anonymous=True)
 route('POST', 'auth/logout', obj({'logged_out': B}), obj())
 route('GET', 'auth/session', ref('Session'))
-route('POST', 'account/credentials', ref('Session'), obj({'phone': text_bound(64), 'password': text_bound(128),
-    'current_password': nullable(text_bound(128)), 'proof': nullable(text_bound(128))}, ['phone', 'password']))
-route('POST', 'auth/verification/request', ref('PhoneVerification'),
-    obj({'phone': text_bound(64), 'purpose': {'type': 'string', 'enum': ['register', 'credentials', 'reset']}}), anonymous=True)
-route('POST', 'auth/verification/status', ref('PhoneVerification'), obj({'challenge_id': text_bound(64)}), anonymous=True)
-route('POST', 'auth/verification/verify', ref('PhoneVerification'),
-    obj({'challenge_id': text_bound(64), 'code': nullable(text_bound(32))}, ['challenge_id']), anonymous=True)
-route('POST', 'auth/password/reset', obj({'password_reset': B}),
-    obj({'phone': text_bound(64), 'password': text_bound(128), 'proof': text_bound(128)}), anonymous=True)
+route('POST', 'account/credentials', ref('Session'), obj({'login': LOGIN, 'password': PASSWORD,
+    'current_password': nullable(PASSWORD), 'accept_terms': B, 'with_telegram': B}, ['login', 'password']))
+route('POST', 'account/recovery/code', CODE_RESPONSE, obj({'password': PASSWORD}))
+route('POST', 'auth/password/reset', CODE_RESPONSE, obj({'login': LOGIN, 'email_id': PROOF,
+    'password': PASSWORD, 'code': PROOF}, ['password', 'code']), anonymous=True)
+route('POST', 'account/recovery/telegram', CODE_RESPONSE, obj({'password': PASSWORD}))
+route('POST', 'account/recovery/email', ACCEPTED, obj({'email': text_bound(254), 'password': PASSWORD}))
+route('POST', 'account/recovery/email/remove', ACCEPTED, obj({'password': PASSWORD}))
+route('POST', 'auth/email/verify', ACCEPTED, obj({'id': PROOF, 'code': PROOF}), anonymous=True)
+route('POST', 'auth/email/request', ACCEPTED, obj({'login': LOGIN}), anonymous=True)
 route('POST', 'account/telegram/link', obj({'token': S, 'telegram_url': S, 'expires_at': I}), obj())
 route('POST', 'account/telegram/link/status', obj({'state': S, 'expires_at': I, 'telegram_id': NI,
     'username': NS, 'first_name': NS, 'last_name': NS, 'account_id': I, 'target_account_id': I,

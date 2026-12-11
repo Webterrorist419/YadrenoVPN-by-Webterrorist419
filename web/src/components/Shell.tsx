@@ -32,7 +32,8 @@ function BaseShell({ children, route, activeRoute, navigate, preset, theme, togg
     <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus(); }}>{ru.skip}</a>
     <header className="app-header"><div className="header-inner">
       <a className="brand" href="#home" onClick={event => { event.preventDefault(); navigate('home'); }} aria-label={title + ' — ' + ru.home} title={title}>
-        {logo && logo !== failedLogo && <img className="brand-logo" src={logo} alt="" onError={() => setFailedLogo(logo)} />}<span>{title}</span>
+        {logo && logo !== failedLogo ? <img className="brand-logo" src={logo} alt="" onError={() => setFailedLogo(logo)} />
+          : <span className="wtpn-mark" aria-hidden="true">W</span>}<span>{title}</span>
       </a>
       <Button tone="quiet" className="icon-button" onClick={toggleTheme} aria-label={theme === 'light' ? ru.darkToggle : ru.lightToggle}>
         {theme === 'light' ? <Moon size={22} aria-hidden="true" /> : <Sun size={22} aria-hidden="true" />}

@@ -90,6 +90,11 @@ def get_or_create_user(
                 updates['first_name'] = first_name
             if 'last_name' in user and last_name and user.get('last_name') != last_name:
                 updates['last_name'] = last_name
+            if 'last_activity_at' in user and not user.get('deletion_pending'):
+                import time
+                now = int(time.time())
+                if now - (user['last_activity_at'] or 0) >= 300:
+                    updates['last_activity_at'] = now
 
             if updates:
                 set_clause = ', '.join(f"{field} = ?" for field in updates)

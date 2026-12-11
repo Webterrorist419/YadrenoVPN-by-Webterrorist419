@@ -835,7 +835,12 @@ def fulfill_key_purchase_once(
         ):
             return {'ok': False, 'reason': 'owner_or_tariff_not_found'}
 
+        from core.tariff_terms import first_use_ms
         from .db_keys import _create_initial_vpn_key_with_conn
+        from .db_tariffs import _get_tariff_by_id_with_conn
+
+        terms = conn.execute('SELECT tariff_json FROM payment_order_terms WHERE order_id=?', (order_id,)).fetchone()
+        purchased = json.loads(terms['tariff_json']) if terms else _get_tariff_by_id_with_conn(conn, tariff_id)
 
         key_id = _create_initial_vpn_key_with_conn(
             conn,
@@ -843,6 +848,7 @@ def fulfill_key_purchase_once(
             int(tariff_id),
             int(days),
             int(traffic_limit_bytes),
+            first_use_duration_ms=first_use_ms(purchased),
         )
         from .db_order_terms import _save_entitlement_with_conn
         set_custom_key_overrides_with_conn(conn, key_id, custom_tariff or {})
@@ -914,6 +920,8 @@ def fulfill_key_renewal_once(
         if not key or not tariff or (tariff['system_type'] is not None and not (
                 tariff['system_type'] == 'admin_custom' and custom_tariff)):
             return {'ok': False, 'reason': 'owned_key_or_tariff_not_found'}
+        if key['first_use_duration_ms']:
+            return {'ok': False, 'reason': 'action_unavailable'}
         if terms_row:
             if not order or (order['user_id'], order['tariff_id'], order['vpn_key_id']) != (user_id, tariff_id, key_id):
                 return {'ok': False, 'reason': 'order_target_changed'}

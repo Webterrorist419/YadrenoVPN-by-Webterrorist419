@@ -47,7 +47,7 @@
   "app.phoneMissing": "Không được chỉ định",
   "app.telegramConnected": "Đã liên kết",
   "app.telegramUnlinked": "Chưa liên kết",
-  "app.mergeWarning": "Các tài khoản của dịch vụ sẽ được hợp nhất. Số điện thoại và mật khẩu của tài khoản được chuyển sẽ thay thế thông tin đăng nhập trang web hiện có của tài khoản liên kết với Telegram.",
+  "app.mergeWarning": "Trang web sẽ chuyển số dư, gói đăng ký và thông tin đăng nhập sang tài khoản liên kết với Telegram.",
   "app.telegramLink": "Liên kết Telegram",
   "app.telegramLinked": "Đã liên kết Telegram",
   "app.openTelegram": "Mở Telegram",

@@ -97,6 +97,9 @@ _TRIAL_OFFER_SELECT = """
         t.id AS resolved_tariff_id,
         t.name AS tariff_name,
         t.duration_days,
+        t.duration_value,
+        t.duration_unit,
+        t.activation_mode,
         t.traffic_limit_gb,
         t.max_ips,
         t.is_active AS tariff_is_active,
@@ -536,12 +539,14 @@ def _claim_trial_with_conn(conn, normalized_user_id, normalized_offer_id, event_
 
     duration_days = max(0, int(offer.get('duration_days') or 0))
     traffic_limit = max(0, int(offer.get('traffic_limit_gb') or 0)) * 1024 ** 3
+    from core.tariff_terms import first_use_ms
     key_id = _create_initial_vpn_key_with_conn(
         conn,
         normalized_user_id,
         int(offer['tariff_id']),
         duration_days,
         traffic_limit,
+        first_use_duration_ms=first_use_ms(offer),
     )
     payment_id, order_id = _create_trial_history_with_conn(
         conn,

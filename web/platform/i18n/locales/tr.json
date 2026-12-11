@@ -47,7 +47,7 @@
   "app.phoneMissing": "Belirtilmedi",
   "app.telegramConnected": "Bağlı",
   "app.telegramUnlinked": "Bağlı değil",
-  "app.mergeWarning": "Hesaplar birleştirilecek. Aktarılan hesabın telefon numarası ve şifresi, Telegram'a bağlı hesabın siteye giriş için kullandığı önceki bilgilerin yerini alacaktır.",
+  "app.mergeWarning": "Site, bakiyenizi, aboneliklerinizi ve giriş bilgilerinizi Telegram’a bağlı hesaba aktaracaktır.",
   "app.telegramLink": "Telegram hesabını bağla",
   "app.telegramLinked": "Telegram hesabı bağlandı",
   "app.openTelegram": "Telegram'ı aç",

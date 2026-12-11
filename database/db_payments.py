@@ -54,7 +54,7 @@ def _tariff_payment_target_allowed(
     """Validates a user payment target without trusting callback data."""
     tariff = conn.execute(
         """
-        SELECT id, group_id, is_active, system_type
+        SELECT *
         FROM tariffs
         WHERE id = ?
         """,
@@ -62,21 +62,29 @@ def _tariff_payment_target_allowed(
     ).fetchone()
     if (
         tariff is None
-        or (require_active and not bool(tariff['is_active']))
+        or tariff['is_deleted']
+        or (require_active and not (tariff['is_active'] and tariff['is_visible']))
         or tariff['system_type'] is not None
     ):
         return False
+    from core.tariff_terms import first_use_ms, is_compatible_server
+    delayed = first_use_ms(dict(tariff))
+    if tariff['sale_currency']:
+        from .db_tariffs import _get_tariff_by_id_with_conn
+        if _get_tariff_by_id_with_conn(conn, tariff_id)['price_minor'] <= 0:
+            return False
     if vpn_key_id is None:
         from .db_server_capacity import _users
         groups = conn.execute('SELECT COUNT(*) FROM tariff_groups').fetchone()[0]
         servers = conn.execute('SELECT * FROM servers WHERE is_active=1').fetchall() if groups <= 1 else conn.execute(
             'SELECT s.* FROM servers s JOIN server_groups sg ON sg.server_id=s.id WHERE s.is_active=1 AND sg.group_id=?',
             (tariff['group_id'],)).fetchall()
-        return any(not server['max_users'] or user_id in (users := _users(conn, server['id']))
-                   or len(users) < server['max_users'] for server in servers)
+        return any((not delayed or is_compatible_server(dict(server)))
+                   and (not server['max_users'] or user_id in (users := _users(conn, server['id']))
+                        or len(users) < server['max_users']) for server in servers)
     key = conn.execute(
         """
-        SELECT vk.user_id, vk.tariff_id, vk.server_id,
+        SELECT vk.user_id, vk.tariff_id, vk.server_id, vk.first_use_duration_ms,
                COALESCE(json_extract(ke.tariff_json, '$.group_id'), t.group_id) AS group_id
         FROM vpn_keys vk
         LEFT JOIN tariffs t ON t.id = vk.tariff_id
@@ -85,7 +93,7 @@ def _tariff_payment_target_allowed(
         """,
         (int(vpn_key_id),),
     ).fetchone()
-    return bool(key and int(key['user_id']) == int(user_id) and
+    return bool(key and not delayed and not key['first_use_duration_ms'] and int(key['user_id']) == int(user_id) and
                 _key_tariff_group_allowed_with_conn(conn, vpn_key_id, tariff['group_id'], key=key))
 
 

@@ -236,7 +236,7 @@ async def _apply_clients_api_bulk_prelude(
     from database.requests import get_pending_key_mutation_ids
     pending_ids = get_pending_key_mutation_ids()
     for key in server_keys:
-        if key.get('id') in pending_ids:
+        if key.get('id') in pending_ids or key.get('first_use_duration_ms'):
             continue
         email = str(key.get("panel_email") or "").strip()
         if not is_managed_key(key):
@@ -417,6 +417,8 @@ def collect_changed_traffic_updates(
     updates: List[tuple[int, int]] = []
     for key in _managed_keys(keys, operation='traffic synchronization'):
         key['_traffic_snapshot_known'] = False
+        if key.get('first_use_duration_ms'):
+            continue
         try:
             snapshot = snapshots[int(key["server_id"])]
         except (KeyError, TypeError, ValueError):
@@ -464,6 +466,8 @@ def build_panel_import_change(
     now: Optional[datetime] = None,
 ) -> Optional[PanelImportChange]:
     """Calculate a safe Panel -> DB change without mutating either side."""
+    if key.get('first_use_duration_ms') or int(state.expiry_time or 0) < 0:
+        return None
     now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     old_expiry = _parse_db_datetime(key.get("expires_at"))
     was_expired = old_expiry is not None and old_expiry <= now_utc

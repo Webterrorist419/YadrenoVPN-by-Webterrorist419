@@ -45,7 +45,7 @@ export const ru = {
   get subscriptionsCaption() { return _tr("ru.subscriptionsCaption"); },
   get newSubscription() { return _tr("ru.newSubscription"); }, get chosen() { return _tr("ru.chosen"); }, get selectSubscription() { return _tr("ru.selectSubscription"); },
   get noSubscriptions() { return _tr("ru.noSubscriptions"); },
-  status: { get active() { return _tr("ru.active"); }, get trial() { return _tr("app.trialTitle"); }, get expiring() { return _tr("ru.expiring"); }, get expired() { return _tr("ru.expired"); }, get traffic() { return _tr("ru.traffic.2"); }, get devices() { return _tr("ru.devices"); }, get pending() { return _tr("app.accessPending"); }, get unconfigured() { return _tr("ru.unconfigured"); }, get disabled() { return _tr("app.disabled"); }, get unknown() { return _tr("ru.unknown"); } },
+  status: { get awaiting_first_use() { return _tr("app.awaitingFirstUse"); }, get state_unavailable() { return _tr("app.stateUnavailable"); }, get active() { return _tr("ru.active"); }, get trial() { return _tr("app.trialTitle"); }, get expiring() { return _tr("ru.expiring"); }, get expired() { return _tr("ru.expired"); }, get traffic() { return _tr("ru.traffic.2"); }, get devices() { return _tr("ru.devices"); }, get pending() { return _tr("app.accessPending"); }, get unconfigured() { return _tr("ru.unconfigured"); }, get disabled() { return _tr("app.disabled"); }, get unknown() { return _tr("ru.unknown"); } },
   get connectTitle() { return _tr("ru.connectTitle"); }, get connectCaption() { return _tr("ru.connectCaption"); },
   get stepInstall() { return _tr("ru.stepInstall"); }, get stepInstallCaption() { return _tr("ru.stepInstallCaption"); },
   installClient: (name: string) => _tr("ru.3", {p0: name}),

@@ -34,7 +34,8 @@ export class HttpApi implements Api {
       response = await fetch('/api/v1' + path, { method, headers, credentials: 'same-origin', cache: 'no-store',
         signal: controller.signal,
         body: method === 'POST' ? body instanceof FormData ? body : JSON.stringify(body ?? {}) : undefined });
-      if (method === 'POST' && ['/auth/login', '/auth/register', '/auth/telegram', '/auth/telegram/web/finish', '/account/telegram/link/finish', '/account/credentials', '/auth/logout', '/auth/password/reset'].includes(path))
+      if (method === 'POST' && ['/auth/login', '/auth/register', '/auth/legacy/claim', '/auth/telegram', '/auth/telegram/web/finish',
+        '/account/telegram/link/finish', '/account/credentials', '/auth/logout', '/auth/password/reset', '/account/recovery/telegram'].includes(path))
         expectedCookie = this.csrf = currentCookie();
       else checkIdentity();
       try { value = binary && response.ok ? await response.blob() : await response.json(); }

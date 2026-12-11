@@ -1,4 +1,4 @@
-import { text as _tr } from "../i18n/runtime";
+import { text as _tr } from "../i18n/admin";
 ﻿import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Check, ChevronDown, Settings } from 'lucide-react';
@@ -9,7 +9,7 @@ import { ApiError } from '../api/client';
 import { useApp } from '../runtime/context';
 import { customization } from '../config';
 const basePages = customization.pages;
-import { appText as t, errorText } from '../i18n/app';
+import { appText as t, errorText, pageTitle as adminPageTitle } from '../i18n/admin';
 import { scenarios, type InstallationPreview, type PreviewContext } from './contracts';
 
 import { AdminEditor, EditorIcon } from './AdminEditor';
@@ -196,9 +196,9 @@ function PreviewPanel({ configuration, onSettingsSaved, recheck }: { configurati
               <EditorIcon label={_tr("AdminPreview.5")} disabled={pending} onClick={() => setPanel('preview')}><ChevronDown aria-hidden="true" /></EditorIcon>
             </header>
             <fieldset disabled={pending} className="admin-preview-fields">
-              <Field label={t.page}><select value={visibleContext.route.split('/')[0]} onChange={e => selectDemo({ route: previewRoute(e.target.value, candidate?.pages ?? basePages) })}>{(candidate?.pages ?? basePages).map(page => <option value={page.id} key={page.id}>{page.title ?? basePages.find(base => base.id === page.id)?.title ?? page.id}</option>)}</select></Field>
+              <Field label={t.page}><select value={visibleContext.route.split('/')[0]} onChange={e => selectDemo({ route: previewRoute(e.target.value, candidate?.pages ?? basePages) })}>{(candidate?.pages ?? basePages).map(page => <option value={page.id} key={page.id}>{adminPageTitle(page.id)}</option>)}</select></Field>
               <Field label={t.scenario}><select value={visibleContext.scenario} onChange={e => selectDemo({ scenario: e.target.value as PreviewContext['scenario'] })}>{Object.entries(scenarios).map(([id, title]) => <option value={id} key={id}>{title}</option>)}</select></Field>
-              {customDesign ? <p className="admin-custom-design">{_tr("AdminPreview.6")}</p> : customDesign === false && <Field label={t.appearance}><select value={visibleContext.preset} onChange={e => { setError(''); selectDemo({ preset: e.target.value as PreviewContext['preset'] }); }}><option value="clear">Universal / Clear</option><option value="signal">Signal / Dark</option><option value="friendly">Friendly / Brand</option></select></Field>}
+              {customDesign ? <p className="admin-custom-design">{_tr("AdminPreview.6")}</p> : customDesign === false && <Field label={t.appearance}><select value={visibleContext.preset} onChange={e => { setError(''); selectDemo({ preset: e.target.value as PreviewContext['preset'] }); }}><option value="clear">Основное</option><option value="signal">Компактное</option><option value="friendly">Со скруглениями</option></select></Field>}
               <Field label={_tr("AdminPreview.7")}><select value={visibleContext.theme} onChange={e => selectDemo({ theme: e.target.value as PreviewContext['theme'] })}><option value="light">{t.light}</option><option value="dark">{t.dark}</option></select></Field>
             </fieldset>
             <p className="admin-settings-hint">{_tr("AdminPreview.8")}</p>

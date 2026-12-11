@@ -1,8 +1,6 @@
 """Installation bot branding; one atomic cache, independent of UI publications."""
 from __future__ import annotations
 
-from localization import text as _tr
-
 import asyncio
 import base64
 import hashlib
@@ -40,7 +38,7 @@ def _load():
 
 def presentation():
     value = _load()
-    return {'title': value.get('name', _tr('bot_profile.presentation.1')),
+    return {'title': value.get('name', 'WTPN'),
             'logo': '/ui/bot-avatar/' + value['photo_hash'] + '.jpg' if value.get('photo') else None}
 
 

@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 # The preceding blocking release guarantees this schema before an upgrade.
 INITIAL_VERSION = 134
-LATEST_VERSION = 138
+LATEST_VERSION = 141
 
 
 DEFAULT_BROADCAST_STYLE_PROFILE = {
@@ -2249,7 +2249,75 @@ def migration_138(conn):
                          (*updates.values(), row['page_key']))
 
 
-MIGRATIONS = {135: migration_135, 136: migration_136, 137: migration_137, 138: migration_138}
+def migration_139(conn):
+    """Assign logins only after proof of ownership and retain the original account IDs."""
+    conn.execute('''CREATE TABLE account_credentials_v139 (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id),
+        phone TEXT UNIQUE,
+        password_hash TEXT NOT NULL,
+        phone_verified INTEGER NOT NULL DEFAULT 0 CHECK(phone_verified IN (0, 1)),
+        version INTEGER NOT NULL DEFAULT 1,
+        updated_at INTEGER NOT NULL,
+        login TEXT COLLATE NOCASE UNIQUE,
+        recovery_hash TEXT,
+        recovery_email TEXT,
+        terms_accepted_at INTEGER,
+        CHECK(login IS NOT NULL OR phone IS NOT NULL)
+    )''')
+    conn.execute('''INSERT INTO account_credentials_v139
+        (user_id,phone,password_hash,phone_verified,version,updated_at)
+        SELECT user_id,phone,password_hash,phone_verified,version,updated_at FROM account_credentials''')
+    conn.execute('DROP TABLE account_credentials')
+    conn.execute('ALTER TABLE account_credentials_v139 RENAME TO account_credentials')
+    conn.execute('''CREATE TABLE account_email_tokens (
+        id TEXT PRIMARY KEY, token_hash TEXT NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        credential_version INTEGER NOT NULL,
+        purpose TEXT NOT NULL CHECK(purpose IN ('verify', 'reset')),
+        email TEXT NOT NULL, expires_at INTEGER NOT NULL,
+        UNIQUE(user_id, purpose)
+    )''')
+    conn.execute('CREATE INDEX idx_account_email_expiry ON account_email_tokens(expires_at)')
+    conn.execute('ALTER TABLE account_link_requests ADD COLUMN telegram_reference_hash TEXT')
+    conn.execute('CREATE UNIQUE INDEX idx_telegram_link_reference ON account_link_requests(telegram_reference_hash)')
+    conn.execute("DELETE FROM account_link_requests WHERE state <> 'completed'")
+    # SMS proofs can no longer modify account credentials.
+    conn.execute('DELETE FROM auth_challenges')
+
+
+def migration_140(conn):
+    for column in (
+        "duration_value INTEGER",
+        "duration_unit TEXT NOT NULL DEFAULT 'day' CHECK(duration_unit IN ('hour','day','month'))",
+        "activation_mode TEXT NOT NULL DEFAULT 'immediate' CHECK(activation_mode IN ('immediate','first_use'))",
+        "description TEXT NOT NULL DEFAULT ''",
+        "is_visible INTEGER NOT NULL DEFAULT 1 CHECK(is_visible IN (0,1))",
+        "sale_currency TEXT", "sale_price_minor INTEGER",
+    ):
+        conn.execute('ALTER TABLE tariffs ADD COLUMN ' + column)
+    for column in (
+        "first_use_duration_ms INTEGER CHECK(first_use_duration_ms IS NULL OR first_use_duration_ms > 0)",
+        "panel_term_expiry_ms INTEGER", "panel_term_enabled INTEGER", "panel_term_checked_at INTEGER",
+        "panel_last_activity_at INTEGER",
+    ):
+        conn.execute('ALTER TABLE vpn_keys ADD COLUMN ' + column)
+
+
+def migration_141(conn):
+    conn.execute('ALTER TABLE users ADD COLUMN last_activity_at INTEGER')
+    conn.execute('ALTER TABLE users ADD COLUMN auto_deletion_pending INTEGER NOT NULL DEFAULT 0 CHECK(auto_deletion_pending IN (0,1))')
+    # Pre-upgrade activity was not recorded. Give every existing account the full grace period.
+    conn.execute("UPDATE users SET last_activity_at=CAST(strftime('%s','now') AS INTEGER)")
+    conn.execute('CREATE INDEX idx_account_retention_activity ON users(last_activity_at, id) WHERE merged_into_user_id IS NULL')
+    conn.execute('''CREATE TABLE account_cleanup_runs (
+        id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, finished_at INTEGER,
+        examined INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0,
+        deferred INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0
+    )''')
+
+
+MIGRATIONS = {135: migration_135, 136: migration_136, 137: migration_137, 138: migration_138,
+              139: migration_139, 140: migration_140, 141: migration_141}
 
 
 def _assert_migration_database_integrity(
@@ -2270,7 +2338,7 @@ def _assert_migration_database_integrity(
         )
 
 
-def run_migrations() -> None:
+def run_migrations(*, snapshot: bool = True) -> None:
     """
     Runs all necessary migrations.
     
@@ -2283,7 +2351,9 @@ def run_migrations() -> None:
     try:
         current = get_current_version()
         
-        if current >= LATEST_VERSION:
+        if current > LATEST_VERSION:
+            raise RuntimeError(f'База данных версии {current} требует более новой версии приложения')
+        if current == LATEST_VERSION:
             logger.info(f"✅ БД соответствует версии {LATEST_VERSION}. Миграция не требуется.")
             return
         
@@ -2299,6 +2369,14 @@ def run_migrations() -> None:
                 validation_conn,
                 stage="before migrations",
             )
+        if current and snapshot:
+            from pathlib import Path
+            from uuid import uuid4
+            from .connection import DB_PATH
+            from .db_backup import backup_bot_database_to
+            root = Path(DB_PATH).resolve().parent / 'migration-backups'
+            backup = backup_bot_database_to(root / f'v{current}-{uuid4().hex[:12]}.sqlite', backup_root=root)
+            logger.info('Резервная копия перед миграцией: %s', backup.name)
         
         logger.info(f"🔄 Требуется миграция БД с версии {current} до {LATEST_VERSION}")
         
@@ -2312,11 +2390,14 @@ def run_migrations() -> None:
                 current = INITIAL_VERSION
             
             # Incremental migrations after the compressed baseline.
+            if not conn.in_transaction:
+                conn.execute('BEGIN IMMEDIATE')
             for version in range(current + 1, LATEST_VERSION + 1):
                 if version in MIGRATIONS:
                     logger.info(f"🚀 Применяю миграцию v{version}...")
                     MIGRATIONS[version](conn)
                     set_version(conn, version)
+            _assert_migration_database_integrity(conn, stage='before committing migrations')
 
         with get_db() as validation_conn:
             _assert_migration_database_integrity(

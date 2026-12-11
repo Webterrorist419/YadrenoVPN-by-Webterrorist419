@@ -17,7 +17,7 @@ function userPath(value: unknown): string {
   if (!['auth', 'account', 'bootstrap', 'me', 'ui', 'catalog', 'trial-offers', 'trials', 'subscriptions', 'subscription-imports',
     'key-operations', 'balance', 'payments', 'referrals', 'help', 'quotes', 'orders', 'promotions', 'promo', 'modules'].includes(prefix)
     || prefix === 'auth' && !['/auth/settings', '/auth/session', '/auth/login', '/auth/register', '/auth/logout',
-      '/auth/verification/request', '/auth/verification/status', '/auth/verification/verify', '/auth/password/reset'].includes(path)
+      '/auth/legacy/claim', '/auth/email/request', '/auth/email/verify', '/auth/password/reset'].includes(path)
     || prefix === 'ui' && path !== '/ui/settings') throw new ApiError('access_denied');
   return value;
 }

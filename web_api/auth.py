@@ -38,7 +38,7 @@ def client_ip(request: web.Request) -> str:
 def _error_status(error: CoreError) -> int:
     if error.code in ('module_result_expired', 'file_expired'):
         return 410
-    if error.code in ('invalid_request', 'phone_invalid', 'password_invalid', 'promo_invalid'):
+    if error.code in ('invalid_request', 'login_invalid', 'email_invalid', 'password_invalid', 'password_mismatch', 'terms_required', 'promo_invalid'):
         return 422
     if error.code in ('temporarily_unavailable', 'authentication_busy'):
         return 503
@@ -49,7 +49,7 @@ def _error_status(error: CoreError) -> int:
         return 401
     if error.code in ('csrf_failed', 'origin_invalid', 'access_denied'):
         return 403
-    if error.code in ('conflict', 'phone_in_use', 'credentials_changed', 'credentials_already_exist'):
+    if error.code in ('conflict', 'phone_in_use', 'credentials_changed', 'credentials_already_exist', 'login_unavailable', 'registration_failed'):
         return 409
     if error.retryable:
         return 503
@@ -97,9 +97,9 @@ async def _security_response(request: web.Request, handler):
         anonymous = request.path in {
             '/api/v1/bootstrap', '/api/v1/openapi.json', '/api/v1/ui/settings', '/api/v1/ui/manifest',
             '/api/v1/auth/settings', '/api/v1/auth/register', '/api/v1/auth/login',
-            '/api/v1/auth/telegram', '/api/v1/auth/verification/request', '/api/v1/auth/verification/status',
+            '/api/v1/auth/telegram', '/api/v1/auth/legacy/claim', '/api/v1/auth/email/request',
             '/api/v1/auth/telegram/web/start', '/api/v1/auth/telegram/web/finish',
-            '/api/v1/auth/verification/verify', '/api/v1/auth/password/reset',
+            '/api/v1/auth/email/verify', '/api/v1/auth/password/reset',
             '/api/v1/client-import/resolve',
         }
         anonymous = anonymous or request.method in {'GET', 'HEAD'} and request.path.startswith('/api/v1/ui/packages/')
@@ -174,9 +174,10 @@ async def settings(request):
 
 async def register(request):
     body = await _body(request)
-    result = await auth.register(phone=_text(body, 'phone', max_length=64),
+    result = await auth.register(login=_text(body, 'login', max_length=32),
                                  password=_text(body, 'password', max_length=128),
-                                 proof=_text(body, 'proof', optional=True, max_length=128),
+                                 confirm_password=_text(body, 'confirm_password', max_length=128),
+                                 accept_terms=body['accept_terms'],
                                  referral_code=_text(body, 'referral_code', optional=True, max_length=128),
                                  ip=client_ip(request))
     return _session_response(result)
@@ -184,9 +185,15 @@ async def register(request):
 
 async def login(request):
     body = await _body(request)
-    result = await auth.login(phone=_text(body, 'phone', max_length=64),
-                              password=_text(body, 'password', max_length=128), ip=client_ip(request))
-    return _session_response(result)
+    return _session_response(await auth.login(login=_text(body, 'login', max_length=32),
+        password=_text(body, 'password', max_length=128), ip=client_ip(request)))
+
+
+async def claim_legacy(request):
+    body = await _body(request)
+    return _session_response(await auth.claim_legacy(
+        phone=body['phone'], current_password=body['current_password'], login=body['login'],
+        password=body['password'], accept_terms=body['accept_terms'], ip=client_ip(request)))
 
 
 async def telegram(request):
@@ -232,29 +239,86 @@ async def session_info(request):
 async def credentials(request):
     body = await _body(request)
     result = await auth.set_credentials(
-        session=request[SESSION_KEY], phone=_text(body, 'phone', max_length=64),
-        password=_text(body, 'password', max_length=128),
-        current_password=_text(body, 'current_password', optional=True, max_length=128),
-        proof=_text(body, 'proof', optional=True, max_length=128), ip=client_ip(request),
+        session=request[SESSION_KEY], login=body['login'], password=body['password'],
+        accept_terms=body.get('accept_terms', False), current_password=body.get('current_password'),
+        with_telegram=body.get('with_telegram', False), ip=client_ip(request),
     )
     return _session_response(result)
 
 
+async def recovery_code(request):
+    body = await _body(request)
+    code = await auth.rotate_code(session=request[SESSION_KEY], password=body['password'], ip=client_ip(request))
+    return web.json_response({'recovery_code': code})
+
+
 async def password_reset(request):
     body = await _body(request)
-    await auth.reset_password(phone=_text(body, 'phone', max_length=64),
-                              password=_text(body, 'password', max_length=128),
-                              proof=_text(body, 'proof', max_length=128), ip=client_ip(request))
-    return web.json_response({'password_reset': True})
+    if bool(body.get('email_id')) == bool(body.get('login')):
+        raise CoreError('invalid_request')
+    code = await auth.reset_password(password=body['password'], code=body['code'],
+                                     login=body.get('login'), email_id=body.get('email_id'), ip=client_ip(request))
+    return _reset_response(code)
+
+
+async def telegram_reset(request):
+    body = await _body(request)
+    code = await auth.reset_password(password=body['password'], session=request[SESSION_KEY], ip=client_ip(request))
+    return _reset_response(code)
+
+
+def _reset_response(code):
+    response = web.json_response({'recovery_code': code})
+    for name in (SESSION_COOKIE, CSRF_COOKIE):
+        response.del_cookie(name, path='/', secure=True, samesite='Lax')
+    return response
+
+
+def _origin(request):
+    from web_api.app import SETTINGS_KEY
+    return request.app[SETTINGS_KEY].public_origin
+
+
+async def email_bind(request):
+    from core import email_recovery
+    body = await _body(request)
+    await email_recovery.start_binding(session=request[SESSION_KEY], email=body['email'],
+                                       password=body['password'], ip=client_ip(request), origin=_origin(request))
+    return web.json_response({'accepted': True})
+
+
+async def email_verify(request):
+    from core import email_recovery
+    body = await _body(request)
+    email_recovery.verify(token_id=body['id'], code=body['code'], ip=client_ip(request))
+    return web.json_response({'accepted': True})
+
+
+async def email_request(request):
+    from core import email_recovery
+    body = await _body(request)
+    email_recovery.start_reset(login=body['login'], ip=client_ip(request), origin=_origin(request))
+    return web.json_response({'accepted': True})
+
+
+async def email_remove(request):
+    from core import email_recovery
+    body = await _body(request)
+    await email_recovery.remove(session=request[SESSION_KEY], password=body['password'], ip=client_ip(request))
+    return web.json_response({'accepted': True})
 
 
 def add_routes(app: web.Application) -> None:
     for path, handler, method in (
         ('auth/settings', settings, 'GET'), ('auth/register', register, 'POST'),
         ('auth/login', login, 'POST'), ('auth/telegram', telegram, 'POST'),
+        ('auth/legacy/claim', claim_legacy, 'POST'),
         ('auth/telegram/web/start', telegram_web_start, 'POST'),
         ('auth/telegram/web/finish', telegram_web_finish, 'POST'),
         ('auth/logout', logout, 'POST'), ('auth/session', session_info, 'GET'),
-        ('account/credentials', credentials, 'POST'), ('auth/password/reset', password_reset, 'POST'),
+        ('account/credentials', credentials, 'POST'), ('account/recovery/code', recovery_code, 'POST'),
+        ('auth/password/reset', password_reset, 'POST'), ('account/recovery/telegram', telegram_reset, 'POST'),
+        ('account/recovery/email', email_bind, 'POST'), ('account/recovery/email/remove', email_remove, 'POST'),
+        ('auth/email/verify', email_verify, 'POST'), ('auth/email/request', email_request, 'POST'),
     ):
         app.router.add_route(method, '/api/v1/' + path, handler)

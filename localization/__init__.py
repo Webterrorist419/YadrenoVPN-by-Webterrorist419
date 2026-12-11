@@ -9,6 +9,8 @@ from types import MappingProxyType
 CATALOG_ROOT = Path(__file__).resolve().parent.parent / 'locales'
 LANGUAGES = MappingProxyType(json.loads((CATALOG_ROOT / 'languages.json').read_text(encoding='utf-8')))
 DEFAULT_LANGUAGE = 'ru'
+NEW_USER_LANGUAGE = 'en'
+ADMIN_LANGUAGE = 'ru'
 
 
 def normalize_language(value: str) -> str:
@@ -37,15 +39,12 @@ def catalog(namespace: str, code: str):
     return MappingProxyType(value)
 
 
-def text(key: str, *, locale: str | None = None, **values) -> str:
-    """Render core-owned copy; caller retains HTML escaping and output-format ownership."""
-    # Administration always uses Russian; user-facing pages use the installation's
-    # seeded SQLite texts and keep their chosen language.
-    code = normalize_language(locale) if locale is not None else DEFAULT_LANGUAGE
-    template = catalog('admin', code)[key]
+def text(key: str, **values) -> str:
+    """Render administrative copy from the Russian catalog only."""
+    template = catalog('admin', ADMIN_LANGUAGE)[key]
     if isinstance(template, dict):
         from babel import Locale
-        category = Locale.parse(code, sep='-').plural_form(values['count'])
+        category = Locale.parse(ADMIN_LANGUAGE).plural_form(values['count'])
         template = template.get(category, template['other'])
     if not isinstance(template, str):
         raise ValueError('Invalid message: ' + key)

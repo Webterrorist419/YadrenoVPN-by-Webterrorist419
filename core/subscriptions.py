@@ -3,6 +3,7 @@ from core.accounts import owned_key, require_account
 from core.context import bind_account_context
 from core.operations import positive_id
 from core.results import CoreError
+from core.tariff_terms import panel_deadline, panel_state
 from database import requests as db
 
 
@@ -12,21 +13,25 @@ def pagination(limit=50, offset=0):
     return {'limit': limit, 'offset': offset}
 
 
-async def summary(account, key_id):
+async def summary(account, key_id, *, refresh=True):
     from bot.utils.action_policy import run_account_action_policies
     from bot.utils.panel_version import CLIENT_HWID_LIMITS_MIN_VERSION, panel_version_at_least
     from bot.services.order_terms import key_servers
     key = owned_key(account, positive_id(key_id, 'key_id'))
+    if refresh and key.get('first_use_duration_ms'):
+        from bot.services.panel_terms import refresh_term
+        key = await refresh_term(key)
+    delayed = panel_state(key)
     configured = bool(key.get('server_id') and key.get('sub_id') and key.get('panel_email'))
     active, exhausted = db.is_key_active(key), db.is_traffic_exhausted(key)
     pending = db.get_account_pending_key_operations(account.account_id, key_id)
     identity = db.get_pending_panel_identity(key_id)
     entitlement = db.get_key_entitlement(key_id)
-    access = ('unconfigured' if not configured else 'exhausted' if exhausted else 'expired' if not active else 'active')
+    access = delayed or ('unconfigured' if not configured else 'exhausted' if exhausted else 'expired' if not active else 'active')
     readiness = 'pending' if identity or (entitlement and not entitlement['panel_applied']) else 'ready' if configured else 'unconfigured'
-    eligible = {'key.rename.start': True, 'key.renew.start': True, 'key.delete': not active,
+    eligible = {'key.rename.start': True, 'key.renew.start': not delayed, 'key.delete': not active,
                 'key.configure.start': not configured and active and not exhausted,
-                'key.replace.start': configured and active and not exhausted}
+                'key.replace.start': configured and active and not exhausted and (not delayed or delayed == 'active')}
     actions = {}
     with bind_account_context(account):
         for name, allowed in eligible.items():
@@ -38,10 +43,12 @@ async def summary(account, key_id):
                 if decision['decision'] != 'continue':
                     allowed, reason = False, 'action_unavailable'
             actions[name] = {'allowed': allowed, 'reason': reason}
+    deadline = panel_deadline(key.get('panel_term_expiry_ms')) if delayed else key.get('expires_at')
     return {'id': key_id, 'name': key.get('custom_name'), 'tariff_id': key.get('tariff_id'),
             'tariff_name': key.get('tariff_name'),
             'server_id': key.get('server_id'), 'server_name': key.get('server_name'),
-            'expires_at': key.get('expires_at'), 'created_at': key.get('created_at'),
+            'expires_at': None if delayed in {'awaiting_first_use', 'state_unavailable'} else deadline,
+            'first_use_duration_ms': key.get('first_use_duration_ms'), 'created_at': key.get('created_at'),
             'state': access, 'access_status': readiness,
             'traffic': {'used_bytes': key.get('traffic_used'), 'limit_bytes': key.get('traffic_limit'),
                         'known': key.get('traffic_updated_at') is not None, 'updated_at': key.get('traffic_updated_at'),
@@ -55,7 +62,7 @@ async def summary(account, key_id):
 async def list_subscriptions(account, *, limit=50, offset=0):
     require_account(account)
     paging = pagination(limit, offset)
-    return {'items': [await summary(account, key_id) for key_id in db.get_account_subscription_ids(account.account_id, **paging)],
+    return {'items': [await summary(account, key_id, refresh=False) for key_id in db.get_account_subscription_ids(account.account_id, **paging)],
             **paging}
 
 

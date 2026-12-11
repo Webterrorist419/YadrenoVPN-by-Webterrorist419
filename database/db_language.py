@@ -6,13 +6,13 @@ from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 
-from localization import DEFAULT_LANGUAGE, normalize_language
+from localization import DEFAULT_LANGUAGE, NEW_USER_LANGUAGE, normalize_language
 
 
 def initial_language() -> str:
     """Configuration is an input only while creating a genuinely new database."""
     from database import connection
-    return normalize_language(getattr(connection.config, 'INSTALLATION_LANGUAGE', DEFAULT_LANGUAGE))
+    return normalize_language(getattr(connection.config, 'INSTALLATION_LANGUAGE', NEW_USER_LANGUAGE))
 
 
 @lru_cache(maxsize=8)
@@ -35,7 +35,7 @@ def get_installation_language(*, conn=None) -> str:
     from database import connection
     path = Path(connection.DB_PATH).resolve()
     # Do not validate a changed bootstrap value when the database already owns its language.
-    seed = getattr(connection.config, 'INSTALLATION_LANGUAGE', DEFAULT_LANGUAGE)
+    seed = getattr(connection.config, 'INSTALLATION_LANGUAGE', NEW_USER_LANGUAGE)
     return _read_language(str(path), str(seed), path.is_file())
 
 

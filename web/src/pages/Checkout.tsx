@@ -6,7 +6,7 @@ import { ApiError, mutationKey } from '../api/client';
 import { PageHeading, Button, Dialog } from '../components/Ui';
 import { Field, Failure, Resource } from '../components/Forms';
 import { useApp, useAction, useBack, useResource } from '../runtime/context';
-import { money, paymentMoney } from '../runtime/format';
+import { duration, money, paymentMoney } from '../runtime/format';
 import { appText as t, paymentMethodName } from '../i18n/app';
 import { ru } from '../i18n/ru';
 import { Purchase } from './Purchase';
@@ -122,8 +122,11 @@ export function Checkout() {
   return <><Resource state={catalog}>{data => {
     if (!tariff) return <><PageHeading title={t.buy} back={back} /><p>{t.empty}</p>{recovery}<Failure error={action.error} /></>;
     const options = data.tariffs.map(item => ({ id: String(item.id), title: item.name,
-      price: money(item.payable_amount_minor, item.base_currency), caption: item.duration_days ? _tr("Checkout.1", {p0: item.duration_days, count: item.duration_days}) : t.unlimited,
-      details: [item.traffic_limit_gb ? _tr("Checkout.2", {p0: item.traffic_limit_gb}) : `${ru.traffic}: ${t.unlimited}`, item.max_ips ? `${ru.devices}: ${item.max_ips}` : `${ru.devices}: ${t.unlimited}`] }));
+      price: item.sale_currency && item.sale_price_minor != null && item.payable_amount_minor === item.nominal_amount_minor
+        ? money(item.sale_price_minor, item.sale_currency) : money(item.payable_amount_minor, item.base_currency),
+      caption: [duration(item.duration_value ?? item.duration_days, item.duration_unit),
+        item.activation_mode === 'first_use' ? _tr('app.awaitingFirstUse') : ''].filter(Boolean).join(' · '),
+      details: [item.description || '', item.traffic_limit_gb ? _tr("Checkout.2", {p0: item.traffic_limit_gb}) : `${ru.traffic}: ${t.unlimited}`, item.max_ips ? `${ru.devices}: ${item.max_ips}` : `${ru.devices}: ${t.unlimited}`].filter(Boolean) }));
     const selected = options.find(item => item.id === String(tariff.id))!;
     const balanceOnly = quote && quote.balance_deduct_minor > 0 && (quote.payment_type === 'balance' || quote.charge_minor === 0);
     const free = quote && quote.charge_minor === 0 && quote.balance_deduct_minor === 0;

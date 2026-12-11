@@ -158,6 +158,9 @@ def _load_setup_context(
     if get_key_entitlement(key_id):
         from bot.services.order_terms import key_servers
         raw_servers = key_servers(key)
+    if key.get('first_use_duration_ms'):
+        from core.tariff_terms import is_compatible_server
+        raw_servers = [server for server in raw_servers if is_compatible_server(server)]
     from database.requests import filter_available_servers
     servers = tuple(dict(server) for server in filter_available_servers(raw_servers, user_id=user['id']))
     return _SetupContext(
@@ -365,11 +368,8 @@ async def _provision_resolved_new_key(
         if "traffic_limit" in key
         else None
     )
-    exact_expiry_time_ms = (
-        get_key_expiry_time_ms(dict(key))
-        if "expires_at" in key
-        else None
-    )
+    exact_expiry_time_ms = (-key['first_use_duration_ms'] if key.get('first_use_duration_ms') else
+                            get_key_expiry_time_ms(dict(key)) if 'expires_at' in key else None)
     panel_limits = resolve_key_panel_limits(key)
     requested_sub_id = uuid.uuid5(
         uuid.NAMESPACE_URL,
@@ -416,6 +416,10 @@ async def _provision_resolved_new_key(
                 panel_email,
             )
         raise RuntimeError("Failed to persist subscription key configuration")
+    if key.get('first_use_duration_ms') and provisioned.snapshot is not None:
+        from bot.services.panel_terms import save_provisioned_state
+        save_provisioned_state({**key, 'server_id': setup.server_id, 'panel_email': panel_email,
+                                'sub_id': effective_sub_id}, provisioned.snapshot)
 
     try:
         from bot.services.subscription_composition import (

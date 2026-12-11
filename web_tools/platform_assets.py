@@ -12,6 +12,7 @@ from web_tools.package import digest
 def platform_version(root):
     root = Path(root)
     files = list((root / 'web/platform').rglob('*'))
+    files += list((root / 'web/src').rglob('*'))
     files += [root / name for name in ('web/package.json', 'web/package-lock.json', 'web/tsconfig.json',
                                      'web/vite.platform.config.ts', 'web_tools/service_worker.js', 'locales/languages.json')]
     result = hashlib.sha256()

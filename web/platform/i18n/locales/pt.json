@@ -47,7 +47,7 @@
   "app.phoneMissing": "Não especificado",
   "app.telegramConnected": "Vinculado",
   "app.telegramUnlinked": "Não vinculado",
-  "app.mergeWarning": "As contas serão mescladas. O telefone e a senha da conta transferida substituirão os dados anteriores de acesso ao site na conta vinculada ao Telegram.",
+  "app.mergeWarning": "O site transferirá seu saldo, suas assinaturas e seus dados de acesso para a conta vinculada ao Telegram.",
   "app.telegramLink": "Vincular Telegram",
   "app.telegramLinked": "Telegram vinculado",
   "app.openTelegram": "Abrir Telegram",

@@ -4,12 +4,13 @@ from localization import text as _tr
 from aiogram.types import InlineKeyboardButton, WebAppInfo
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from bot.keyboards.admin_misc import back_button, home_button, state_pair_buttons
-from bot.keyboards.admin_web_verification import add_verification_controls
 
 
 def web_settings_kb(state, *, mini_app_supported=True):
     builder = InlineKeyboardBuilder()
-    add_verification_controls(builder, state['verification'])
+    email = state.get('recovery_email', {})
+    builder.row(InlineKeyboardButton(text='Выключить восстановление по почте' if email.get('enabled')
+        else 'Включить восстановление по почте', callback_data='admin_web_recovery:' + ('0' if email.get('enabled') else '1')))
     builder.row(*state_pair_buttons(state.get('telegram_login', {}).get('enabled', False),
         _tr('admin_web.web_settings_kb.1'), 'admin_web_telegram:1', _tr('admin_web.web_settings_kb.2'), 'admin_web_telegram:0'))
     if state['configured']:

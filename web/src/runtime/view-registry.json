@@ -129,27 +129,27 @@
     },
     {
       "id": "credentials",
-      "file": "src/pages/Account.tsx",
+      "file": "src/pages/Security.tsx",
       "export": "Authentication",
       "title_key": "credentials"
     },
     {
       "id": "login",
-      "file": "src/pages/Account.tsx",
+      "file": "src/pages/Security.tsx",
       "export": "Authentication",
       "title_key": "login",
       "public": true
     },
     {
       "id": "register",
-      "file": "src/pages/Account.tsx",
+      "file": "src/pages/Security.tsx",
       "export": "Authentication",
       "title_key": "register",
       "public": true
     },
     {
       "id": "reset",
-      "file": "src/pages/Account.tsx",
+      "file": "src/pages/Security.tsx",
       "export": "Authentication",
       "title_key": "reset",
       "public": true
@@ -165,6 +165,48 @@
       "file": "src/pages/Information.tsx",
       "export": "MoreAccount",
       "title_key": "page_more"
+    },
+    {
+      "id": "claim-login",
+      "file": "src/pages/Security.tsx",
+      "export": "Authentication",
+      "title_key": "legacyClaim",
+      "public": true
+    },
+    {
+      "id": "request-email",
+      "file": "src/pages/Security.tsx",
+      "export": "Authentication",
+      "title_key": "recoveryEmail",
+      "public": true
+    },
+    {
+      "id": "verify-email",
+      "file": "src/pages/Security.tsx",
+      "export": "Authentication",
+      "title_key": "verifyEmail",
+      "public": true,
+      "preview_parameter": "preview-email"
+    },
+    {
+      "id": "reset-email",
+      "file": "src/pages/Security.tsx",
+      "export": "Authentication",
+      "title_key": "reset",
+      "public": true,
+      "preview_parameter": "preview-email"
+    },
+    {
+      "id": "reset-telegram",
+      "file": "src/pages/Security.tsx",
+      "export": "Authentication",
+      "title_key": "recoveryTelegram"
+    },
+    {
+      "id": "recovery",
+      "file": "src/pages/Security.tsx",
+      "export": "RecoverySettings",
+      "title_key": "recoverySettings"
     }
   ],
   "components": [

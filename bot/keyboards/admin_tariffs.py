@@ -62,6 +62,7 @@ def tariff_view_kb(tariff_id: int, is_active: bool, show_group_button: bool=Fals
     """
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text=_tr('admin_tariffs.tariff_view_kb.1'), callback_data=f'admin_tariff_edit:{tariff_id}'))
+    builder.row(InlineKeyboardButton(text='Срок, цена и видимость', callback_data=f'admin_tariff_terms:open:{tariff_id}'))
     if is_active:
         toggle_text = _tr('admin_tariffs.tariff_view_kb.2')
     else:

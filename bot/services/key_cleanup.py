@@ -117,6 +117,8 @@ def _should_keep_panel_client(
     pending_identity_ids: frozenset[int] = frozenset(),
 ) -> bool:
     """Return whether one DB row still protects its logical panel client."""
+    if key.get('first_use_duration_ms'):
+        return True
     if key.get('id') in pending_identity_ids:
         return True
     if should_panel_client_exist(key):

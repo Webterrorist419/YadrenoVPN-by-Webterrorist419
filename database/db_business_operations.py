@@ -147,6 +147,7 @@ def get_first_active_key_for_user(user_id: int) -> dict[str, Any] | None:
             SELECT *
             FROM vpn_keys
             WHERE user_id = ?
+              AND first_use_duration_ms IS NULL
               AND (expires_at > datetime('now') OR expires_at IS NULL)
             ORDER BY expires_at IS NULL, expires_at DESC
             LIMIT 1
@@ -211,6 +212,7 @@ def apply_key_days_operation_once(
             """
             SELECT id, expires_at FROM vpn_keys
             WHERE user_id = ?
+              AND first_use_duration_ms IS NULL
               AND (expires_at > datetime('now') OR expires_at IS NULL)
             ORDER BY expires_at IS NULL, expires_at DESC
             LIMIT 1

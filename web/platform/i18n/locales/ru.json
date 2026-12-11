@@ -47,7 +47,7 @@
   "app.phoneMissing": "Не указан",
   "app.telegramConnected": "Привязан",
   "app.telegramUnlinked": "Не привязан",
-  "app.mergeWarning": "Аккаунты будут объединены. Телефон и пароль переносимого аккаунта заменят прежние данные входа на сайт для аккаунта, связанного с Telegram.",
+  "app.mergeWarning": "Сайт перенесёт баланс, подписки и данные входа в аккаунт, связанный с Telegram.",
   "app.telegramLink": "Привязать Telegram",
   "app.telegramLinked": "Telegram привязан",
   "app.openTelegram": "Открыть Telegram",

@@ -272,9 +272,12 @@ async def _apply_plan(
         **custom_values,
     )
     if not result.get('ok'):
+        reason = result.get('reason')
+        explanation = ('Срок ключа с отложенной активацией задаётся при выдаче нового ключа.'
+                       if reason == 'panel_owns_term' else _tr('key_plans.apply_plan.2', p0=reason or 'неизвестная ошибка'))
         await safe_edit_or_send(
             callback.message,
-            _tr('key_plans.apply_plan.2', p0=f"{result.get('reason') or 'unknown'}"),
+            explanation,
             reply_markup=key_action_cancel_kb(key_id, 0),
         )
         return

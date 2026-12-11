@@ -1,4 +1,4 @@
-import { text as _tr } from "../i18n/runtime";
+import { text as _tr } from "../i18n/admin";
 import { useEffect, useId, useRef, useState } from 'react';
 import { WifiOff } from 'lucide-react';
 

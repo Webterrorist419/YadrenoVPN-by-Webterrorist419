@@ -15,9 +15,9 @@ def expired_term_sql(alias: str) -> str:
 def inactive_key_sql(alias: str) -> str:
     """Ban and panel availability do not define entitlement inactivity."""
     return (
-        f"({expired_term_sql(alias)} OR "
+        f"({alias}.first_use_duration_ms IS NULL AND ({expired_term_sql(alias)} OR "
         f"(COALESCE({alias}.traffic_limit, 0) > 0 AND "
-        f"COALESCE({alias}.traffic_used, 0) >= {alias}.traffic_limit))"
+        f"COALESCE({alias}.traffic_used, 0) >= {alias}.traffic_limit)))"
     )
 
 

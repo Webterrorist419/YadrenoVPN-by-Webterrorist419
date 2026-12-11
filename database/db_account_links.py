@@ -9,8 +9,9 @@ __all__ = ['create_account_link', 'inspect_account_link', 'confirm_account_link_
            'cancel_account_link', 'finish_account_link', 'get_account_link_status']
 
 
-def _request(conn, token_hash, bot_id, now):
-    row = conn.execute('SELECT * FROM account_link_requests WHERE token_hash = ? AND bot_id = ?',
+def _request(conn, token_hash, bot_id, now, *, from_telegram=False):
+    field = 'telegram_reference_hash' if from_telegram else 'token_hash'
+    row = conn.execute(f'SELECT * FROM account_link_requests WHERE {field} = ? AND bot_id = ?',
                        (token_hash, bot_id)).fetchone()
     if row is None or row['expires_at'] <= now or row['state'] == 'completed':
         raise CoreError('link_invalid')
@@ -30,13 +31,13 @@ def _available_telegram(conn, request, telegram_id):
     return existing
 
 
-def _preview(conn, row, target):
-    credentials = conn.execute('SELECT phone FROM account_credentials WHERE user_id=?', (row['user_id'],)).fetchone()
+def _preview(row, target):
     return {'account_id': row['user_id'], 'target_account_id': target['id'] if target else row['user_id'],
-            'phone': credentials['phone'] if credentials else None, 'merge': target is not None}
+            'phone': None, 'merge': target is not None}
 
 
-def create_account_link(*, token_hash: str, session_hash: str, user_id: int, bot_id: int, now: int) -> None:
+def create_account_link(*, token_hash: str, telegram_reference_hash: str, session_hash: str,
+                        user_id: int, bot_id: int, now: int) -> None:
     with get_db() as conn:
         conn.execute('BEGIN IMMEDIATE')
         session = _session_with_conn(conn, session_hash, now)
@@ -45,37 +46,37 @@ def create_account_link(*, token_hash: str, session_hash: str, user_id: int, bot
         if session['telegram_id'] is not None:
             raise CoreError('telegram_already_linked')
         conn.execute('INSERT INTO account_link_requests(token_hash, session_hash, user_id, bot_id, '
-                     'created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
-                     (token_hash, session_hash, user_id, bot_id, now, now + 600))
+                     'created_at, expires_at, telegram_reference_hash) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                     (token_hash, session_hash, user_id, bot_id, now, now + 600, telegram_reference_hash))
 
 
-def inspect_account_link(*, token_hash: str, bot_id: int, telegram_id: int, now: int) -> dict:
+def inspect_account_link(*, telegram_reference_hash: str, bot_id: int, telegram_id: int, now: int) -> dict:
     with get_db() as conn:
-        row = _request(conn, token_hash, bot_id, now)
+        row = _request(conn, telegram_reference_hash, bot_id, now, from_telegram=True)
         target = _available_telegram(conn, row, telegram_id)
-        return {**_preview(conn, row, target), 'expires_at': row['expires_at']}
+        return {**_preview(row, target), 'expires_at': row['expires_at']}
 
 
-def confirm_account_link_telegram(*, token_hash: str, bot_id: int, actor: dict, now: int) -> dict:
+def confirm_account_link_telegram(*, telegram_reference_hash: str, bot_id: int, actor: dict, now: int) -> dict:
     with get_db() as conn:
         conn.execute('BEGIN IMMEDIATE')
-        row = _request(conn, token_hash, bot_id, now)
+        row = _request(conn, telegram_reference_hash, bot_id, now, from_telegram=True)
         target = _available_telegram(conn, row, actor['id'])
         conn.execute("UPDATE account_link_requests SET telegram_id = ?, telegram_username = ?, "
                      "telegram_first_name = ?, telegram_last_name = ?, telegram_confirmed_at = ?, "
                      "state = 'confirmed',target_user_id=?,target_credential_version=? WHERE token_hash = ?",
                      (actor['id'], actor.get('username'), actor.get('first_name'), actor.get('last_name'),
-                      now, target['id'] if target else None, target['credential_version'] if target else None, token_hash))
+                      now, target['id'] if target else None, target['credential_version'] if target else None, row['token_hash']))
         return {'account_id': row['user_id'], 'state': 'confirmed'}
 
 
-def cancel_account_link(*, token_hash: str, bot_id: int, telegram_id: int, now: int) -> None:
+def cancel_account_link(*, telegram_reference_hash: str, bot_id: int, telegram_id: int, now: int) -> None:
     with get_db() as conn:
         conn.execute('BEGIN IMMEDIATE')
-        row = _request(conn, token_hash, bot_id, now)
+        row = _request(conn, telegram_reference_hash, bot_id, now, from_telegram=True)
         if row['telegram_id'] not in (None, telegram_id):
             raise CoreError('link_conflict')
-        conn.execute('DELETE FROM account_link_requests WHERE token_hash = ?', (token_hash,))
+        conn.execute('DELETE FROM account_link_requests WHERE token_hash = ?', (row['token_hash'],))
 
 
 def get_account_link_status(*, token_hash: str, session_hash: str, bot_id: int, now: int) -> dict:
@@ -84,7 +85,7 @@ def get_account_link_status(*, token_hash: str, session_hash: str, bot_id: int, 
         if row['session_hash'] != session_hash:
             raise CoreError('link_invalid')
         target = _available_telegram(conn, row, row['telegram_id']) if row['telegram_id'] else None
-        return {**_preview(conn, row, target), 'state': row['state'], 'expires_at': row['expires_at'], 'telegram_id': row['telegram_id'],
+        return {**_preview(row, target), 'state': row['state'], 'expires_at': row['expires_at'], 'telegram_id': row['telegram_id'],
                 'username': row['telegram_username'], 'first_name': row['telegram_first_name'],
                 'last_name': row['telegram_last_name']}
 

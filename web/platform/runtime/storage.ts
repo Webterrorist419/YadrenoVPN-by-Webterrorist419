@@ -34,6 +34,15 @@ export function stored<T>(key: string, fallback: T): T {
 export function remember(key: string, value: unknown) {
   try { sessionStorage.setItem(prefix + key, JSON.stringify(value)); } catch { /* Private mode/opaque preview origin. */ }
 }
+/** A non-sensitive preference survives restarts and session changes in this installation. */
+export function savedTheme(owner?: number, next?: 'light' | 'dark'): 'light' | 'dark' {
+  const key = generationKey + '.theme.' + (owner ?? 'visitor');
+  try {
+    if (next) localStorage.setItem(key, next);
+    const stored = localStorage.getItem(key) ?? localStorage.getItem(generationKey + '.theme.visitor');
+    return stored === 'light' ? 'light' : 'dark';
+  } catch { return next ?? 'dark'; }
+}
 export function forgetAccounts() {
   try { Object.keys(sessionStorage).filter(key => key.startsWith(prefix)).forEach(key => sessionStorage.removeItem(key)); } catch { /* No storage available. */ }
 }

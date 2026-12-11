@@ -805,10 +805,9 @@ def _stage_registered_service_request(
 def _copy_backup_helper(destination: Path) -> None:
     """Publish the stdlib helper before a runner that imports it, including restore jobs."""
     if __package__:
-        from localization import catalog, language
+        from localization import ADMIN_LANGUAGE, catalog
         from localization.maintenance import export
-        code = language()
-        export(destination, code=code, messages=catalog('admin', code))
+        export(destination, code=ADMIN_LANGUAGE, messages=catalog('admin', ADMIN_LANGUAGE))
     else:
         from maintenance_localization import export
         export(destination)

@@ -24,7 +24,7 @@ async def page(request):
     if filename == 'index.html':
         from localization import catalog, language, LANGUAGES
         code = language()
-        messages = {key.removeprefix('client_import.'): value for key, value in catalog('admin', code).items()
+        messages = {key.removeprefix('client_import.'): value for key, value in catalog('seed', code).items()
                     if key.startswith('client_import.')}
         template = content.decode('utf-8')
         template = re.sub(r'__TEXT_([a-z_]+)__', lambda match: html.escape(messages[match[1]]), template)

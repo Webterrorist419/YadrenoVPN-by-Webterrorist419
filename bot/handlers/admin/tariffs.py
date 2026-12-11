@@ -14,6 +14,9 @@ import logging
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery
 from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import InlineKeyboardButton
+from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from config import ADMIN_IDS
 from database.requests import (
@@ -34,6 +37,8 @@ from bot.utils.admin_dialog import (
     render_admin_dialog_from_input,
 )
 from bot.utils.tariff_prices import format_tariff_price_display
+from bot.utils.tariff_terms import admin_duration
+from core.tariff_terms import duration, first_use_ms
 from bot.services.money import format_money_minor
 from bot.states.admin_states import (
     AdminStates,
@@ -59,9 +64,84 @@ from bot.utils.text import escape_html, get_message_text_for_storage, safe_edit_
 router = Router()
 
 
-def _admin_duration_text(days: int) -> str:
-    """Formats a tariff duration for administrator screens."""
-    return _tr('key_plans.duration_text.1') if int(days) == 0 else _tr('tariffs.admin_duration_text.1', p0=f'{int(days)}', count=int(days))
+class TariffTermsInput(StatesGroup):
+    value = State()
+
+
+_TERM_HINTS = {
+    'description': 'Введите описание тарифа до 500 символов. Для удаления введите один дефис.',
+    'price': 'Введите сумму и код валюты, например 5 USD. Используется курс из настроек платежей.',
+}
+
+
+@router.callback_query(F.data.startswith('admin_tariff_terms:'))
+async def tariff_term_action(callback, state):
+    if not is_admin(callback.from_user.id):
+        await callback.answer('Нет доступа.', show_alert=True)
+        return
+    _, action, number = callback.data.split(':', 2)
+    tariff = get_tariff_by_id(int(number)) if number.isdecimal() else None
+    if not tariff or tariff['system_type'] or tariff['is_deleted']:
+        await callback.answer('Тариф не найден.', show_alert=True)
+        return
+    tariff_id = tariff['id']
+    if action in _TERM_HINTS:
+        await state.set_state(TariffTermsInput.value)
+        await state.update_data(terms_id=tariff_id, terms_field=action)
+        await safe_edit_or_send(callback.message, _TERM_HINTS[action],
+                                reply_markup=back_and_home_kb(f'admin_tariff_view:{tariff_id}'))
+    elif action == 'visibility':
+        update_tariff(tariff_id, is_visible=not tariff['is_visible'])
+        await render_tariff_view(callback.message, tariff_id, state)
+    elif action == 'activation':
+        value, unit = duration(tariff)
+        if unit == 'hour' or not value:
+            await callback.answer('Для почасового тарифа стартует первый трафик. Бессрочный тариф активен сразу.', show_alert=True)
+            return
+        from database.requests import save_tariff_terms
+        save_tariff_terms(tariff_id, value, unit, 'immediate' if first_use_ms(tariff) else 'first_use')
+        await render_tariff_view(callback.message, tariff_id, state)
+    else:
+        keyboard = InlineKeyboardBuilder()
+        for key, label in (('description', 'Описание'), ('price', 'Цена и валюта'),
+                           ('activation', 'Переключить начало срока'), ('visibility', 'Видимость в каталоге')):
+            keyboard.row(InlineKeyboardButton(text=label, callback_data=f'admin_tariff_terms:{key}:{tariff_id}'))
+        keyboard.row(InlineKeyboardButton(text='Назад', callback_data=f'admin_tariff_view:{tariff_id}'))
+        await safe_edit_or_send(callback.message,
+            '<b>Условия тарифа</b>\n\nЕдиницу и длительность задают в поле «Срок». '
+            'Доступные серверы определяет группа тарифа.',
+            reply_markup=keyboard.as_markup())
+    await callback.answer()
+
+
+@router.message(TariffTermsInput.value, F.text)
+async def save_tariff_term(message, state):
+    if not is_admin(message.from_user.id):
+        return
+    from bot.services.money import normalize_currency, parse_major_to_minor
+    from database.requests import get_base_currency, get_currency_rate
+    data = await state.get_data()
+    tariff_id, field = data.get('terms_id'), data.get('terms_field')
+    value = message.text.strip()
+    try:
+        if field == 'description' and 1 <= len(value) <= 500:
+            fields = {'description': '' if value == '-' else value}
+        elif field == 'price':
+            amount, code = value.split(maxsplit=1)
+            currency = normalize_currency(code)
+            price = parse_major_to_minor(amount, currency)
+            if not 1 <= price <= 10_000_000 or (currency != get_base_currency() and not get_currency_rate(currency)):
+                raise ValueError()
+            fields = {'sale_currency': currency, 'sale_price_minor': price}
+        else:
+            raise ValueError()
+    except (ValueError, ArithmeticError):
+        await message.answer('Проверьте значение. Для другой валюты заранее задайте курс в настройках платежей.')
+        return
+    if not update_tariff(tariff_id, **fields):
+        await message.answer('Тариф больше недоступен.')
+        return
+    await render_tariff_view(message, tariff_id, state)
 
 
 # ============================================================================
@@ -109,9 +189,9 @@ async def show_tariffs_list(callback: CallbackQuery, state: FSMContext):
             traffic_text = _tr('key_plans.traffic_text.2', p0=f'{traffic_gb}') if traffic_gb > 0 else _tr('tariffs.show_tariffs_list.3')
             
             lines.append(
-                f"{status} <b>{tariff['name']}</b> — "
+                f"{status} <b>{escape_html(tariff['name'])}</b> — "
                 f"{format_money_minor(tariff.get('price_minor', 0), tariff.get('base_currency', 'RUB'))} / "
-                f"{_admin_duration_text(tariff['duration_days'])} / {traffic_text}"
+                f"{admin_duration(*duration(tariff))} / {traffic_text}"
             )
             
 
@@ -138,10 +218,16 @@ async def render_tariff_view(message: Message, tariff_id: int, state: FSMContext
     status_emoji = _tr('tariffs.render_tariff_view.1') if tariff['is_active'] else _tr('tariffs.render_tariff_view.2')
     price_display = format_tariff_price_display(tariff)
     lines = [
-        f"📋 <b>{tariff['name']}</b>\n",
+        f"📋 <b>{escape_html(tariff['name'])}</b>\n",
         _tr('tariffs.render_tariff_view.3', p0=f'{price_display}'),
-        _tr('tariffs.render_tariff_view.4', p0=f"{_admin_duration_text(tariff['duration_days'])}"),
+        _tr('tariffs.render_tariff_view.4', p0=admin_duration(*duration(tariff))),
+        'Начало срока: после первого использования' if first_use_ms(tariff) else 'Начало срока: при покупке',
+        'В каталоге: ' + ('виден' if tariff['is_visible'] else 'скрыт'),
     ]
+    if tariff.get('description'):
+        lines.append(escape_html(tariff['description']))
+    if tariff.get('sale_currency'):
+        lines.append('Цена в валюте тарифа: ' + format_money_minor(tariff['sale_price_minor'], tariff['sale_currency']))
     
     # Traffic limit
     traffic_gb = tariff.get('traffic_limit_gb', 0)
@@ -491,7 +577,7 @@ async def process_add_tariff_step(message: Message, state: FSMContext):
             _tr('tariffs.process_add_tariff_step.1'),
             _tr('tariffs.process_add_tariff_step.2', p0=f"{tariff_data['name']}"),
             _tr('tariffs.render_tariff_view.3', p0=f"{format_money_minor(tariff_data.get('price_minor', 0))}"),
-            _tr('tariffs.render_tariff_view.4', p0=f"{_admin_duration_text(tariff_data['duration_days'])}"),
+            _tr('tariffs.render_tariff_view.4', p0=admin_duration(tariff_data['duration_days'])),
         ]
         
         # Traffic limit
@@ -555,7 +641,8 @@ async def add_tariff_save(callback: CallbackQuery, state: FSMContext):
         selected_group_id = data.get('selected_group_id', 1)
         tariff_id = add_tariff(
             name=tariff_data['name'],
-            duration_days=tariff_data['duration_days'],
+            duration_days=0,
+            duration_spec=tuple(tariff_data['duration_days']),
             price_minor=tariff_data['price_minor'],
             display_order=0,
             traffic_limit_gb=tariff_data.get('traffic_limit_gb', 0),
@@ -592,7 +679,7 @@ def get_edit_tariff_text(tariff: dict, current_param: int) -> str:
     total = len(params)
     
     param = params[current_param]
-    current_value = tariff.get(param['key'])
+    current_value = duration(tariff) if param['key'] == 'duration_days' else tariff.get(param['key'])
     display_value = format_tariff_value(param, current_value)
     
     lines = [
@@ -697,6 +784,8 @@ async def edit_tariff_next(callback: CallbackQuery, state: FSMContext):
 @router.message(AdminStates.edit_tariff)
 async def edit_tariff_value(message: Message, state: FSMContext):
     """Handles the entry of a new value when editing."""
+    if not is_admin(message.from_user.id):
+        return
     data = await state.get_data()
     tariff_id = data.get('tariff_id')
     current_param = data.get('edit_param', 0)
@@ -718,7 +807,11 @@ async def edit_tariff_value(message: Message, state: FSMContext):
         value = param['convert'](value)
     
     # Saving in the database
-    success = update_tariff_field(tariff_id, param['key'], value)
+    if param['key'] == 'duration_days':
+        from database.requests import save_tariff_terms
+        success = save_tariff_terms(tariff_id, *value)
+    else:
+        success = update_tariff_field(tariff_id, param['key'], value)
     
     if not success:
         await safe_edit_or_send(message, _tr('servers.edit_server_value.2'))

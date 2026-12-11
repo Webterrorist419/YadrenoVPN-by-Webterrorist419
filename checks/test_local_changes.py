@@ -26,7 +26,7 @@ logging.disable(logging.CRITICAL)
 from database import connection
 from database.db_server_capacity import (ServerCapacityError, filter_available_servers,
     release_server_slot, reserve_server_slot, server_capacity, set_server_user_limit)
-from database.migrations import run_migrations
+from database.migrations import LATEST_VERSION, run_migrations
 from deploy import manage
 
 
@@ -58,7 +58,7 @@ class DatabaseTests(unittest.TestCase):
     def test_schema_and_repeat_migration(self):
         run_migrations()
         with connection.get_db() as conn:
-            self.assertEqual(conn.execute('SELECT version FROM schema_version').fetchone()[0], 138)
+            self.assertEqual(conn.execute('SELECT version FROM schema_version').fetchone()[0], LATEST_VERSION)
             self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(), [])
         self.assertEqual(server_capacity(1)['limit'], 0)
 

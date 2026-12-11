@@ -12,6 +12,7 @@ from bot.utils.tariff_prices import (
     format_tariff_price_display,
     load_tariff_price_display_config,
 )
+from bot.utils.tariff_terms import tariff_duration_text
 from bot.utils.text import escape_html
 from bot.utils.user_ui_texts import render_ui_text
 
@@ -80,7 +81,8 @@ def build_tariff_text(*, group_id: int | None = None, include_title: bool = Fals
             tariff,
             config=price_config,
         )
-        lines.append(f"• {escape_html(tariff['name'])} — {price_display}")
+        term_display = escape_html(tariff_duration_text(tariff))
+        lines.append(f"• {escape_html(tariff['name'])} — {term_display} · {price_display}")
 
     return '\n'.join(lines)
 

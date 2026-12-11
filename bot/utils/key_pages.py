@@ -4,9 +4,11 @@ from __future__ import annotations
 from datetime import tzinfo
 from typing import Any, Iterable, Mapping
 
-from bot.utils.datetime_format import format_date_for_display, get_remaining_minutes
+from bot.utils.datetime_format import format_date_for_display, format_datetime_for_display, get_remaining_minutes
 from bot.utils.placeholders import KEY_FIELDS_CONTEXT_KEY
 from bot.utils.user_ui_texts import render_ui_text
+from bot.utils.tariff_terms import delayed_status, tariff_duration_text
+from core.tariff_terms import UNIT_MS, panel_state
 
 
 KEY_HISTORY_PLACEHOLDER = '%ключ_история_операций%'
@@ -63,6 +65,13 @@ def build_key_page_context(
         if key.get('expires_at') is None
         else format_date_for_display(key.get('expires_at'), display_tz=display_tz)
     )
+    timed = panel_state(key)
+    if timed in ('awaiting_first_use', 'state_unavailable'):
+        expires = (tariff_duration_text({'duration_value': key['first_use_duration_ms'] // UNIT_MS['hour'],
+                                        'duration_unit': 'hour'}) if timed == 'awaiting_first_use' else '—')
+    elif timed:
+        from core.tariff_terms import panel_deadline
+        expires = format_datetime_for_display(panel_deadline(key.get('panel_term_expiry_ms')), display_tz=display_tz)
     tariff = (
         render_ui_text('key.tariff.custom')
         if key.get('tariff_system_type') == 'admin_custom'
@@ -89,12 +98,14 @@ def build_key_page_context(
         time_left = render_ui_text('format.time_left', days=days, hours=hours, minutes=minutes)
     elif 'expires_at' in key and key['expires_at'] is None:
         time_left = render_ui_text('format.duration_unlimited')
+    if timed in ('awaiting_first_use', 'state_unavailable'):
+        days_left, time_left = '', expires
 
     return {
         KEY_FIELDS_CONTEXT_KEY: {
             'id': key.get('id', ''),
             'name': display_name,
-            'status': status if status is not None else _default_key_status(key),
+            'status': delayed_status(timed) or (status if status is not None else _default_key_status(key)),
             'traffic': traffic if traffic is not None else _default_key_traffic(key),
             'expires_at': expires,
             'server': server,

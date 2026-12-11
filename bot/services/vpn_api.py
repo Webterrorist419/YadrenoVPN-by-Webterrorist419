@@ -77,6 +77,13 @@ async def provision_client_on_server(
         record = await panel_client._get_client_record(email)
         if record and panel_client._split_record(record)[0].get('subId') != expected_sub_id:
             raise VPNAPIError('Panel client has a different subscription identity')
+    if expiry_time_ms is not None and expiry_time_ms < 0:
+        from core.tariff_terms import FIRST_USE_PANEL_VERSION
+        from bot.utils.panel_version import panel_version_at_least
+        await refresh_client_capabilities(panel_client)
+        if not panel_version_at_least(getattr(panel_client, 'panel_version', None), FIRST_USE_PANEL_VERSION):
+            raise PanelRequestError(PanelErrorKind.UNSUPPORTED_VERSION, endpoint='/panel/api/clients/add',
+                                    detail='Отложенный запуск требует 3x-ui 3.5.0 или новее')
     if int(limit_hwid) > 0:
         await refresh_client_capabilities(panel_client)
         if not supports_client_hwids(panel_client):
@@ -431,6 +438,8 @@ def resolve_key_panel_limits(
 
 
 def get_key_expiry_time_ms(key: Dict[str, Any]) -> int:
+    if key.get('first_use_duration_ms'):
+        return int(key.get('panel_term_expiry_ms') or -key['first_use_duration_ms'])
     expires_at = key.get("expires_at")
     if not expires_at:
         return 0
@@ -709,6 +718,9 @@ async def _ensure_subscription_keys_on_server_impl(
         if not is_managed_key(key):
             stats["errors"] = 1
             return stats
+        if key.get('first_use_duration_ms'):
+            from bot.services.panel_terms import sync_managed_term
+            return await sync_managed_term(key, panel_snapshot, dry_run=dry_run)
 
         try:
             client = get_client_from_server_data(_build_server_data_from_key(key))

@@ -7,6 +7,7 @@ from typing import Optional, List, Dict, Any, Tuple
 from .connection import get_db
 from .db_tariffs import (
     _base_currency_and_rub_rate,
+    _rates_with_conn,
     ensure_admin_custom_tariff,
     normalize_tariff_money,
 )
@@ -245,20 +246,18 @@ def get_tariffs_by_group(
     with get_db() as conn:
         conditions = ["group_id = ?", "is_deleted = 0"]
         if not include_hidden:
-            conditions.append("is_active = 1")
+            conditions.extend(("is_active = 1", "is_visible = 1"))
         if not include_system:
             conditions.append("system_type IS NULL")
         cursor = conn.execute(f"""
-            SELECT id, name, duration_days, price_minor,
-                   display_order, is_active, traffic_limit_gb, group_id,
-                   max_ips, system_type
-            FROM tariffs
+            SELECT * FROM tariffs
             WHERE {' AND '.join(conditions)}
             ORDER BY display_order, id
         """, (group_id,))
         base, rub_rate = _base_currency_and_rub_rate(conn)
+        rates = _rates_with_conn(conn, base)
         return [
-            normalize_tariff_money(dict(row), base_currency=base, rub_rate=rub_rate)
+            normalize_tariff_money(dict(row), base_currency=base, rub_rate=rub_rate, rates=rates)
             for row in cursor.fetchall()
         ]
 

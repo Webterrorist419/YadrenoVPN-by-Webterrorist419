@@ -47,7 +47,7 @@
   "app.phoneMissing": "未指定",
   "app.telegramConnected": "已連結",
   "app.telegramUnlinked": "未連結",
-  "app.mergeWarning": "本服務的帳號將會合併。來源帳號的電話號碼和密碼，將取代已連結 Telegram 的帳號原有的網站登入資料。",
+  "app.mergeWarning": "網站會將您的餘額、訂閱與登入憑證移轉至已連結 Telegram 的帳號。",
   "app.telegramLink": "連結 Telegram",
   "app.telegramLinked": "Telegram 已連結",
   "app.openTelegram": "開啟 Telegram",

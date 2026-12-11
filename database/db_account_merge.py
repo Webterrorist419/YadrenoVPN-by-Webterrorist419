@@ -48,6 +48,7 @@ def merge_account_with_conn(conn, source_id: int, target_id: int, now: int, *, s
         raise CoreError('access_denied')
     credentials = conn.execute('SELECT * FROM account_credentials WHERE user_id=?', (source_id,)).fetchone()
     old_target = conn.execute('SELECT * FROM account_credentials WHERE user_id=?', (target_id,)).fetchone()
+    conn.execute('DELETE FROM account_email_tokens WHERE user_id IN (?,?)', (source_id, target_id))
     conn.execute('DELETE FROM auth_challenges WHERE user_id IN (?,?) OR session_hash IN '
                  '(SELECT token_hash FROM account_sessions WHERE user_id IN (?,?)) OR phone IN '
                  '(SELECT phone FROM account_credentials WHERE user_id IN (?,?))', (source_id, target_id) * 3)

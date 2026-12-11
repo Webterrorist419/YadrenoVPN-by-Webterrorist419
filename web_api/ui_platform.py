@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from html import escape
 import mimetypes
 import re
 from pathlib import Path
@@ -52,11 +51,11 @@ def html(runtime, application, *, frame=False):
     template = platform_resource(runtime, application['platform_version'], name)
     # Non-executable JSON; no account or launch credentials are included in HTML.
     data = canonical(application).replace(b'<', b'\\u003c').replace(b'&', b'\\u0026')
-    from localization import LANGUAGES, normalize_language, text
+    from localization import LANGUAGES, normalize_language
     language = normalize_language(application.get('language', 'ru'))
     attributes = 'lang="' + language + '" dir="' + LANGUAGES[language]['direction'] + '"'
     return (template.replace(b'__APPLICATION_DESCRIPTOR__', data).replace(b'lang="ru"', attributes.encode())
-            .replace(b'__PAGE_TITLE__', escape(text('web.page_title', locale=language)).encode('utf-8')))
+            .replace(b'__PAGE_TITLE__', b'WTPN'))
 
 
 def html_headers(*, frame=False):

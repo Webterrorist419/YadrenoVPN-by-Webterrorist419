@@ -1,4 +1,6 @@
 """Recoverable candidate-first replacement shared by authenticated adapters."""
+import time
+
 from core.results import CoreError
 from database import requests as db
 from bot.services.server_capacity import capacity_guard
@@ -43,8 +45,19 @@ async def replace_key(account, operation, key):
         if _binding(key) != progress['old']:
             raise CoreError('panel_identity_changed')
         traffic = int(key.get('traffic_used') or 0)
+        if key.get('first_use_duration_ms') and not (progress['old_active'] and progress['old_managed']):
+            raise CoreError('panel_unavailable', retryable=True)
         if progress['old']['server_id'] and progress['old_active'] and progress['old_managed']:
             old_client = await vpn_api.get_client(progress['old']['server_id'])
+            if key.get('first_use_duration_ms'):
+                observed = await old_client.get_client_stats(key['panel_email'])
+                if (not observed or observed.get('subId') != key['sub_id']
+                        or observed.get('enable') is not True
+                        or observed['expiryTime'] <= time.time() * 1000):
+                    raise CoreError('action_unavailable')
+                from core.tariff_terms import panel_deadline
+                key = {**key, 'panel_term_expiry_ms': observed['expiryTime'],
+                       'expires_at': panel_deadline(observed['expiryTime'])}
             if int(key.get('traffic_limit') or 0) > 0:
                 snapshot = await vpn_api.get_key_traffic_snapshot(old_client, key)
                 if not snapshot:

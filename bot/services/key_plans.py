@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 from bot.services.panel_sync_coordinator import regular_panel_operation
+from core.tariff_terms import first_use_ms
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,8 @@ async def reissue_key_plan(
     tariff = get_tariff_by_id(int(target_tariff_id))
     if key is None or tariff is None:
         return {'ok': False, 'reason': 'key_or_tariff_not_found'}
+    if key.get('first_use_duration_ms') or first_use_ms(tariff):
+        return {'ok': False, 'reason': 'panel_owns_term'}
     from database.requests import is_key_tariff_group_allowed
     if not is_key_tariff_group_allowed(int(key_id), int(tariff.get('group_id') or 1)):
         return {'ok': False, 'reason': 'different_tariff_group'}

@@ -12,8 +12,9 @@ def profile(account):
     return {'account_id': user['id'], 'telegram_id': user['telegram_id'], 'username': user.get('username'),
             'account_name': user.get('account_name'),
             'first_name': user.get('first_name'), 'last_name': user.get('last_name'), 'created_at': user.get('created_at'),
-            'credentials': {'present': credentials is not None, 'phone': credentials['phone'] if credentials else None,
-                            'phone_verified': bool(credentials and credentials['phone_verified'])}}
+            'credentials': {'present': credentials is not None, 'login': credentials['login'] if credentials else None,
+                            'recovery_email': credentials['recovery_email'] if credentials else None,
+                            'telegram_recovery': user['telegram_id'] is not None}}
 
 
 def balance(account, *, limit=50, offset=0):

@@ -1,4 +1,4 @@
-import { text as _tr } from "../i18n/runtime";
+import { text as _tr } from "../i18n/admin";
 import type { UiSettings, ModuleAvailability } from '../api/contracts';
 import type { Preset, Theme } from '../model';
 

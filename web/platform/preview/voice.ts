@@ -1,4 +1,4 @@
-import { text as _tr } from "../i18n/runtime";
+import { text as _tr } from "../i18n/admin";
 /** Bounded mono PCM WAV capture for the existing Hub upload/ASR contract. */
 export const maxVoiceBytes = 10 * 1024 * 1024;
 export interface VoiceProgress { duration: number; peaks: number[] }

@@ -41,7 +41,8 @@ from bot.handlers.user.payments.status_page import (
 from bot.utils.groups import is_tariff_available_for_payment
 from bot.utils.page_flow import build_page_flow_context
 from bot.utils.page_renderer import render_page
-from bot.utils.user_ui_texts import render_duration_days, render_ui_text
+from bot.utils.user_ui_texts import render_ui_text
+from bot.utils.tariff_terms import tariff_duration_text
 from database.requests import (
     get_key_details_for_user,
     get_setting,
@@ -417,9 +418,7 @@ async def payment_intent_provider_handler(
                 payment_purpose=intent.purpose,
                 payment_tariff_name=str((tariff or {}).get('name') or f'#{intent.tariff_id or 0}'),
                 payment_amount_text=format_base_minor(intent.payable_amount_minor, intent.base_currency),
-                payment_term_text=render_duration_days(
-                    (tariff or {}).get('duration_days'),
-                ),
+                payment_term_text=tariff_duration_text(tariff),
             ),
         )
         await callback.answer()

@@ -1,8 +1,7 @@
 /** Public v1 read models. Commercial decisions are supplied by the server. */
 export interface AuthSettings {
-  phone_format: string; verification_available: boolean; verification_required: boolean;
-  verification_method: 'ucaller' | 'smsaero_mobile' | 'smsaero_sms' | null;
-  password_recovery_available: boolean; unverified_phone_warning_required: boolean;
+  email_recovery_available: boolean;
+  password_recovery_available: boolean;
   telegram_login_available?: boolean;
 }
 export interface PhoneVerification {
@@ -13,23 +12,27 @@ export interface PhoneVerification {
 }
 export interface ModuleAvailability { module_id: string; version: string; api_version: number; state: string; }
 export interface Bootstrap { api_version: number; auth: AuthSettings; features: Record<string, boolean>; modules?: ModuleAvailability[]; }
-export interface Session { account_id: number; telegram_id: number | null; source: string; expires_at: number; }
+export interface Session { account_id: number; telegram_id: number | null; source: string; expires_at: number; recovery_code?: string; }
 export interface Profile {
   account_id: number; telegram_id: number | null; username: string | null;
   account_name?: string | null;
   first_name: string | null; last_name: string | null; created_at: string | null;
-  credentials: { present: boolean; phone: string | null; phone_verified: boolean };
+  credentials: { present: boolean; login: string | null; recovery_email: string | null; telegram_recovery: boolean };
 }
 export interface Method { id: string; presentation: string; label?: string; }
 export interface Tariff {
   id: number; name: string; group_id: number; duration_days: number; traffic_limit_gb: number;
+  description?: string; duration_value?: number; duration_unit?: 'hour' | 'day' | 'month';
+  activation_mode?: 'immediate' | 'first_use';
   max_ips: number; base_currency: string; nominal_amount_minor: number; payable_amount_minor: number;
+  sale_currency?: string | null; sale_price_minor?: number | null;
   payment_methods: Method[]; available: boolean; reason: string | null;
 }
 export interface Catalog { purpose: string; subscription_id: number | null; tariffs: Tariff[]; groups: { id: number; name: string }[]; }
 export interface Subscription {
   id: number; name: string | null; tariff_id: number; tariff_name: string | null;
   server_id: number | null; server_name: string | null; expires_at: string | null; created_at: string | null;
+  first_use_duration_ms?: number | null;
   state: string; access_status: string;
   traffic: { used_bytes: number | null; limit_bytes: number | null; known: boolean; updated_at: string | null; source: string };
   devices_available: boolean; actions: Record<string, { allowed: boolean; reason: string | null }>;

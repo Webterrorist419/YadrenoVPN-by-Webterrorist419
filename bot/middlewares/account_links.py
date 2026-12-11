@@ -8,6 +8,7 @@ from bot.utils.text import safe_edit_or_send
 from bot.utils.user_ui_texts import render_ui_text
 from core.account_links import telegram_action
 from core.results import CoreError
+from localization import language, seed_text
 
 
 class AccountLinkMiddleware(BaseMiddleware):
@@ -34,8 +35,8 @@ class AccountLinkMiddleware(BaseMiddleware):
                 raise CoreError('link_invalid')
             result = telegram_action(token, sender.model_dump(), bot_id=data['bot'].id, action=action)
             if action == 'inspect':
-                text = (render_ui_text('account.link.merge_prompt', target_account_id=result['target_account_id'],
-                                       phone=result['phone'] or '') if result['merge'] else
+                text = (seed_text('account_link.merge_prompt', language()).replace(
+                            '%target_account_id%', str(result['target_account_id'])) if result['merge'] else
                         render_ui_text('account.link.prompt', account_id=result['account_id']))
                 keyboard = account_link_confirmation_kb(token)
             else:

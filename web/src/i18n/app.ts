@@ -65,6 +65,14 @@ export const appText = {
 };
 
 const errors: Record<string, string> = {
+  get login_invalid() { return _tr("app.login_invalid"); },
+  get password_mismatch() { return _tr("app.password_mismatch"); },
+  get terms_required() { return _tr("app.terms_required"); },
+  get login_unavailable() { return _tr("app.login_unavailable"); },
+  get registration_failed() { return _tr("app.registration_failed"); },
+  get email_invalid() { return _tr("app.email_invalid"); },
+  get recovery_unavailable() { return _tr("app.recovery_unavailable"); },
+
   get module_result_expired() { return _tr("app.module_result_expired"); },
   get module_operation_pending() { return _tr("app.module_operation_pending"); },
   get module_unavailable() { return _tr("app.module_unavailable"); }, get invalid_request() { return _tr("app.invalid_request"); },

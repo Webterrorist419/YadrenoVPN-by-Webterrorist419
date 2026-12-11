@@ -69,12 +69,12 @@ def get_remaining_minutes(value: Any, *, now: datetime | None = None) -> int | N
     return max(0, int((expires - current.astimezone(timezone.utc)).total_seconds() // 60))
 
 
-def format_datetime_for_display(value: Any, fallback: str = '—') -> str:
+def format_datetime_for_display(value: Any, fallback: str = '—', *, display_tz: tzinfo | None = None) -> str:
     """Formats the date and time from UTC to the display time zone."""
     dt = _parse_utc_datetime(value)
     if dt is None:
         return fallback if value is None or value == '' else str(value)
-    return dt.astimezone(get_display_tzinfo()).strftime('%Y-%m-%d %H:%M:%S')
+    return dt.astimezone(display_tz if display_tz is not None else get_display_tzinfo()).strftime('%Y-%m-%d %H:%M:%S')
 
 
 def format_date_for_display(value: Any, fallback: str = '—', *, display_tz: tzinfo | None = None) -> str:

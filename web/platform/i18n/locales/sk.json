@@ -47,7 +47,7 @@
   "app.phoneMissing": "Neuvedené",
   "app.telegramConnected": "Prepojený",
   "app.telegramUnlinked": "Neprepojený",
-  "app.mergeWarning": "Účty budú zlúčené. Telefónne číslo a heslo prenášaného účtu nahradia predchádzajúce prihlasovacie údaje do webového účtu prepojeného s Telegramom.",
+  "app.mergeWarning": "Web prenesie zostatok, predplatné a prihlasovacie údaje na účet prepojený s Telegramom.",
   "app.telegramLink": "Prepojiť Telegram",
   "app.telegramLinked": "Telegram je prepojený",
   "app.openTelegram": "Otvoriť Telegram",

@@ -1564,7 +1564,7 @@ class XUIClient(BaseVPNClient):
                 else max(0, int(total_gb)) * 1024 ** 3
             )
             expiry = (
-                max(0, int(expiry_time_ms))
+                int(expiry_time_ms)
                 if expiry_time_ms is not None
                 else (
                     0
@@ -1594,6 +1594,8 @@ class XUIClient(BaseVPNClient):
 
             if record:
                 client, attached = self._split_record(record)
+                if expiry < 0 and sub_id is not None and client.get('subId') != str(sub_id):
+                    raise RuntimeError('3x-ui: идентификатор существующей подписки не совпадает')
                 canonical_sub_id = str(client.get("subId") or canonical_sub_id)
             else:
                 attached = set()
@@ -1648,46 +1650,48 @@ class XUIClient(BaseVPNClient):
                     except PanelRequestError as exc:
                         failed[inbound_id] = self._safe_detail(exc)
 
-                try:
-                    update_client, update_attached = self._split_record(record)
-                    update_state = PanelClientState(
-                        email=email,
-                        client=update_client,
-                        inbound_ids=update_attached.intersection(available_ids),
-                        out_of_scope_inbound_ids=update_attached.intersection(
-                            excluded_ids
-                        ),
-                        unavailable_inbound_ids=(
-                            update_attached
-                            - available_ids
-                            - excluded_ids
-                        ),
-                        disabled_inbound_ids=update_attached.intersection(disabled_ids),
-                        details_complete=True,
-                    )
-                    updated = await self.update_client_full(
-                        email=email,
-                        total_gb_bytes=total_bytes,
-                        expiry_time_ms=expiry,
-                        enable=enable,
-                        limit_ip=limit_ip,
-                        limit_hwid=(
-                            limit_hwid if self.supports_client_hwids() else None
-                        ),
-                        sub_id=canonical_sub_id,
-                        flow=common_flow,
-                        reset=0,
-                        known_state=update_state,
-                    )
-                    if not updated:
-                        raise PanelRequestError(
-                            PanelErrorKind.INVALID_RESPONSE,
-                            endpoint="/panel/api/clients/update/:email",
-                            detail="client update was not confirmed",
+                # Delayed clients keep the activation state that 3x-ui already observed.
+                if expiry >= 0:
+                    try:
+                        update_client, update_attached = self._split_record(record)
+                        update_state = PanelClientState(
+                            email=email,
+                            client=update_client,
+                            inbound_ids=update_attached.intersection(available_ids),
+                            out_of_scope_inbound_ids=update_attached.intersection(
+                                excluded_ids
+                            ),
+                            unavailable_inbound_ids=(
+                                update_attached
+                                - available_ids
+                                - excluded_ids
+                            ),
+                            disabled_inbound_ids=update_attached.intersection(disabled_ids),
+                            details_complete=True,
                         )
-                except PanelRequestError as exc:
-                    for inbound_id in sorted(targets.intersection(attached)):
-                        failed.setdefault(inbound_id, self._safe_detail(exc))
+                        updated = await self.update_client_full(
+                            email=email,
+                            total_gb_bytes=total_bytes,
+                            expiry_time_ms=expiry,
+                            enable=enable,
+                            limit_ip=limit_ip,
+                            limit_hwid=(
+                                limit_hwid if self.supports_client_hwids() else None
+                            ),
+                            sub_id=canonical_sub_id,
+                            flow=common_flow,
+                            reset=0,
+                            known_state=update_state,
+                        )
+                        if not updated:
+                            raise PanelRequestError(
+                                PanelErrorKind.INVALID_RESPONSE,
+                                endpoint="/panel/api/clients/update/:email",
+                                detail="client update was not confirmed",
+                            )
+                    except PanelRequestError as exc:
+                        for inbound_id in sorted(targets.intersection(attached)):
+                            failed.setdefault(inbound_id, self._safe_detail(exc))
 
             record = await self._get_client_record(email)
             log_confirmed_creation(record)
@@ -1696,6 +1700,14 @@ class XUIClient(BaseVPNClient):
             attached = targets.intersection(actual_ids)
             for inbound_id in sorted(targets - attached):
                 failed.setdefault(inbound_id, "Panel did not confirm the inbound attachment")
+            if expiry < 0:
+                stored_expiry = self._int(client.get('expiryTime'))
+                if (stored_expiry != expiry and stored_expiry <= 0
+                        or self._int(client.get('totalGB')) != total_bytes
+                        or self._int(client.get('limitIp')) != limit_ip
+                        or self._int(client.get('limitHwid')) != limit_hwid):
+                    raise PanelRequestError(PanelErrorKind.INVALID_RESPONSE, endpoint='/panel/api/clients/get/:email',
+                                            detail='3x-ui не подтвердила параметры отложенного ключа')
             if not confirmed_sub_id:
                 for inbound_id in sorted(attached):
                     failed.setdefault(inbound_id, "Panel did not confirm the subscription id")

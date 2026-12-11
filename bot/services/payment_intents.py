@@ -30,7 +30,8 @@ from database.requests import (
 from bot.services.promotions import prepare_order_pricing
 from bot.services.exchange_rate import provider_amount_from_base_minor
 from bot.services.money import format_money_minor, minor_to_decimal
-from bot.utils.user_ui_texts import render_duration_days, render_ui_text
+from bot.utils.user_ui_texts import render_ui_text
+from bot.utils.tariff_terms import tariff_duration_text
 
 PURPOSE_KEY_PURCHASE = 'key_purchase'
 PURPOSE_KEY_RENEWAL = 'key_renewal'
@@ -47,7 +48,7 @@ def payment_invoice_description(purpose, *, tariff, key_id, nominal, base_curren
     tariff_name = str(tariff.get('name') or f"#{tariff.get('id')}")
     if purpose == PURPOSE_KEY_PURCHASE:
         return render_ui_text('payment.invoice.purchase_description', tariff_name=tariff_name,
-                              days=render_duration_days(tariff.get('duration_days')))
+                              days=tariff_duration_text(tariff))
     key = get_vpn_key_by_id(key_id) if key_id else None
     return render_ui_text('payment.invoice.renewal_description',
                           key_name=str((key or {}).get('display_name') or f'#{key_id or 0}'), tariff_name=tariff_name)

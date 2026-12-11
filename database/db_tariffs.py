@@ -25,6 +25,7 @@ __all__ = [
     'ensure_admin_custom_tariff',
     'is_admin_custom_tariff',
     'normalize_tariff_money',
+    'save_tariff_terms',
 ]
 
 
@@ -48,10 +49,16 @@ def _base_currency_and_rub_rate(conn) -> tuple[str, Decimal]:
     return base, Decimal(str(rate_row['units_per_base'])) if rate_row else Decimal('1')
 
 
-def normalize_tariff_money(row: Dict[str, Any], *, base_currency: str, rub_rate: Decimal) -> Dict[str, Any]:
+def normalize_tariff_money(row: Dict[str, Any], *, base_currency: str, rub_rate: Decimal, rates=None) -> Dict[str, Any]:
     """Add canonical money data and the published derived RUB alias."""
     data = dict(row)
     minor = int(data.get('price_minor') or 0)
+    currency = data.get('sale_currency')
+    if currency:
+        from bot.services.money import minor_to_decimal
+        rate = Decimal(1) if currency == base_currency else (rates or {}).get(currency)
+        minor = (int((minor_to_decimal(data['sale_price_minor'], currency) / rate * 100)
+                     .to_integral_value(rounding=ROUND_HALF_UP)) if rate else 0)
     data['price_minor'] = minor
     data['base_currency'] = base_currency
     rub_major = Decimal(minor) / Decimal('100')
@@ -59,6 +66,26 @@ def normalize_tariff_money(row: Dict[str, Any], *, base_currency: str, rub_rate:
         rub_major *= rub_rate
     data['price_rub'] = float(rub_major) if rub_major % 1 else int(rub_major)
     return data
+
+def _rates_with_conn(conn, base):
+    return {row['target_currency']: Decimal(str(row['units_per_base'])) for row in conn.execute(
+        'SELECT target_currency,units_per_base FROM currency_rates WHERE base_currency=?', (base,))}
+
+
+def _term_fields(value, unit, mode):
+    from core.tariff_terms import UNIT_MS
+    if (type(value) is not int or unit not in UNIT_MS or mode not in {'immediate', 'first_use'}
+            or not 0 <= value <= 99999 or value * UNIT_MS[unit] > 99999 * UNIT_MS['day']
+            or (value == 0 and (unit != 'day' or mode != 'immediate'))):
+        raise ValueError('Некорректный срок тарифа')
+    days = value * (30 if unit == 'month' else 1) if unit != 'hour' else 0
+    return value, unit, 'first_use' if unit == 'hour' else mode, days
+
+
+def save_tariff_terms(tariff_id, value, unit, mode):
+    value, unit, mode, days = _term_fields(value, unit, mode)
+    return update_tariff(tariff_id, duration_days=days, duration_value=value, duration_unit=unit, activation_mode=mode)
+
 
 def get_all_tariffs(
     include_hidden: bool = False,
@@ -77,20 +104,19 @@ def get_all_tariffs(
     with get_db() as conn:
         conditions = ["is_deleted = 0"]
         if not include_hidden:
-            conditions.append("is_active = 1")
+            conditions.extend(("is_active = 1", "is_visible = 1"))
         if not include_system:
             conditions.append("system_type IS NULL")
         where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         cursor = conn.execute(f"""
-            SELECT id, name, duration_days, price_minor,
-                   display_order, is_active, traffic_limit_gb, group_id, max_ips,
-                   system_type
-            FROM tariffs
+            SELECT * FROM tariffs
             {where_clause}
             ORDER BY display_order, id
         """)
         base, rub_rate = _base_currency_and_rub_rate(conn)
-        return [normalize_tariff_money(dict(row), base_currency=base, rub_rate=rub_rate) for row in cursor.fetchall()]
+        rates = _rates_with_conn(conn, base)
+        return [normalize_tariff_money(dict(row), base_currency=base, rub_rate=rub_rate, rates=rates)
+                for row in cursor.fetchall()]
 
 def get_tariff_by_id(tariff_id: int) -> Optional[Dict[str, Any]]:
     """
@@ -109,17 +135,14 @@ def get_tariff_by_id(tariff_id: int) -> Optional[Dict[str, Any]]:
 def _get_tariff_by_id_with_conn(conn, tariff_id):
     """Keep the public projection identical when persisting immutable terms."""
     cursor = conn.execute("""
-        SELECT id, name, duration_days, price_minor,
-               display_order, is_active, traffic_limit_gb, group_id, max_ips,
-               system_type, is_deleted
-        FROM tariffs
+        SELECT * FROM tariffs
         WHERE id = ?
     """, (tariff_id,))
     row = cursor.fetchone()
     if not row:
         return None
     base, rub_rate = _base_currency_and_rub_rate(conn)
-    return normalize_tariff_money(dict(row), base_currency=base, rub_rate=rub_rate)
+    return normalize_tariff_money(dict(row), base_currency=base, rub_rate=rub_rate, rates=_rates_with_conn(conn, base))
 
 
 def add_tariff(
@@ -131,6 +154,7 @@ def add_tariff(
     group_id: int = 1,
     max_ips: int = 1,
     price_minor: int | None = None,
+    duration_spec: tuple[int, str, str] | None = None,
 ) -> int:
     """
     Adds a new tariff.
@@ -167,11 +191,13 @@ def add_tariff(
             )
         else:
             resolved_minor = max(0, int(price_minor))
+        value, unit, mode, days = _term_fields(*duration_spec) if duration_spec else (None, 'day', 'immediate', duration_days)
         cursor = conn.execute("""
             INSERT INTO tariffs (name, duration_days, price_minor,
-                                display_order, is_active, traffic_limit_gb, group_id, max_ips)
-            VALUES (?, ?, ?, ?, 1, ?, ?, ?)
-        """, (name, duration_days, resolved_minor, display_order, traffic_limit_gb, group_id, max_ips))
+                                display_order, is_active, traffic_limit_gb, group_id, max_ips,
+                                duration_value, duration_unit, activation_mode)
+            VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+        """, (name, days, resolved_minor, display_order, traffic_limit_gb, group_id, max_ips, value, unit, mode))
         tariff_id = cursor.lastrowid
         logger.info(f"Добавлен тариф: {name} (ID: {tariff_id}, трафик: {traffic_limit_gb} ГБ, группа: {group_id}, max_ips: {max_ips})")
         return tariff_id
@@ -188,12 +214,18 @@ def update_tariff(tariff_id: int, **fields) -> bool:
         True if update is successful
     """
     allowed_fields = {'name', 'duration_days', 'price_rub', 'price_minor',
-                      'display_order', 'is_active', 'group_id', 'traffic_limit_gb', 'max_ips'}
+                      'display_order', 'is_active', 'group_id', 'traffic_limit_gb', 'max_ips',
+                      'description', 'is_visible', 'sale_currency', 'sale_price_minor',
+                      'duration_value', 'duration_unit', 'activation_mode'}
     fields = {k: v for k, v in fields.items() if k in allowed_fields}
     
     if not fields:
         return False
 
+    if 'duration_days' in fields and 'duration_unit' not in fields:
+        fields.update(duration_value=None, duration_unit='day', activation_mode='immediate')
+    if 'price_minor' in fields or 'price_rub' in fields:
+        fields.update(sale_currency=None, sale_price_minor=None)
     if 'duration_days' in fields:
         fields['duration_days'] = int(fields['duration_days'])
         if not 0 <= fields['duration_days'] <= 99999:

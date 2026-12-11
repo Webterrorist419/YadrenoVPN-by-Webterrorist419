@@ -256,6 +256,9 @@ def _format_base_price(value: int) -> str:
     return format_money_minor(value)
 
 
+from bot.utils.tariff_terms import admin_duration, parse_admin_duration, valid_admin_duration
+
+
 TARIFF_PARAMS = [
     {
         "key": "name",
@@ -277,11 +280,11 @@ TARIFF_PARAMS = [
     {
         "key": "duration_days",
         "label": _tr('admin_states.module.24'),
-        "hint": _tr('admin_states.module.25'),
-        "validate": lambda x: x.isdigit() and 0 <= int(x) <= 99999,
-        "error": _tr('admin_states.module.26'),
-        "convert": int,
-        "format": lambda x: _tr('tariffs.admin_duration_text.1', p0=f'{x}', count=x) if x > 0 else _tr('key_plans.duration_text.1')
+        "hint": 'Например 3 ч, 7 д, 2 мес. или 0 без ограничения. Почасовые ключи запускаются после первого трафика.',
+        "validate": valid_admin_duration,
+        "error": 'Введите допустимый срок в часах, днях или месяцах.',
+        "convert": parse_admin_duration,
+        "format": admin_duration,
     },
     {
         "key": "traffic_limit_gb",

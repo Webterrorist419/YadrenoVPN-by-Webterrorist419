@@ -47,7 +47,7 @@
   "app.phoneMissing": "Tidak ditentukan",
   "app.telegramConnected": "Tertaut",
   "app.telegramUnlinked": "Belum tertaut",
-  "app.mergeWarning": "Akun akan digabungkan. Nomor telepon dan kata sandi akun yang dipindahkan akan menggantikan data login situs sebelumnya untuk akun yang tertaut ke Telegram.",
+  "app.mergeWarning": "Situs akan memindahkan saldo, langganan, dan kredensial masuk Anda ke akun yang terhubung ke Telegram.",
   "app.telegramLink": "Tautkan Telegram",
   "app.telegramLinked": "Telegram tertaut",
   "app.openTelegram": "Buka Telegram",

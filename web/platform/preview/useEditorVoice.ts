@@ -1,4 +1,4 @@
-import { text as _tr } from "../i18n/runtime";
+import { text as _tr } from "../i18n/admin";
 import { useEffect, useRef, useState } from 'react';
 import { microphoneError, recordVoice, type VoiceClip, type VoiceProgress, type VoiceRecorder } from './voice';
 
