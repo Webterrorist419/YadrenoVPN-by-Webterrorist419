@@ -86,6 +86,15 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
         .into_response());
     }
     match (post, parts.as_slice()) {
+        (true, ["subscriptions", kid, "host"]) => {
+            return Ok(
+                Json(composition::bind(app, id, key(kid)?, n(&b["host_id"]), idem).await?)
+                    .into_response(),
+            );
+        }
+        (true, ["subscription-imports"]) => {
+            return Ok(Json(subscriptions::import(app, id, b).await?).into_response());
+        }
         (true, ["trials", oid, "activate"]) => {
             return Ok(Json(
                 keys::activate(app, id, key(oid)?, idem, s(&u["source"]).into()).await?,
@@ -199,8 +208,7 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
                 json!({"items":items,"limit":limit,"offset":offset})
             },
             ["subscriptions",key,"host-candidates"]=>{
-                let k=owned(c,id,key.parse().unwrap_or(0))?;
-                let hosts=rows(c,"SELECT k.id,k.custom_name,t.name AS tariff_name,s.name AS server_name,k.expires_at FROM vpn_keys k JOIN tariffs t ON k.tariff_id=t.id JOIN servers s ON k.server_id=s.id JOIN tariff_groups g ON g.subscription_parent_group_id=t.group_id WHERE k.user_id=? AND k.id<>? AND g.id=? AND k.sub_id IS NOT NULL AND (k.expires_at IS NULL OR datetime(k.expires_at)>CURRENT_TIMESTAMP)",[id,n(&k["id"]),n(&k["group_id"])])?;
+                let hosts=composition::candidates(c,id,key.parse().unwrap_or(0))?;
                 json!({"hosts":hosts})
             },
             ["key-operations",op]=>{
@@ -407,6 +415,12 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
         "SELECT id,kind,created_at FROM account_operations WHERE user_id=? AND kind LIKE 'key.%' AND result_json IS NULL AND json_extract(request_json,'$.inputs.key_id')=?",
         [id, kid],
     )?;
+    let rename_pending = !one(
+        c,
+        "SELECT id FROM panel_identity_renames WHERE key_id=? AND state!='done'",
+        [kid],
+    )?
+    .is_null();
     let mut actions = json!({});
     let active = if delayed {
         !matches!(state, "expired" | "disabled")
@@ -425,7 +439,7 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
     ] {
         let reason = if !ok {
             Some("action_unavailable")
-        } else if !pending.is_empty() {
+        } else if !pending.is_empty() || rename_pending {
             Some("operation_pending")
         } else {
             None

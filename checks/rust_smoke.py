@@ -101,6 +101,39 @@ def exercise(base, database):
         assert replace == a.call("subscriptions/1/replace", {"server_id": 1}, idem="replace")
         assert old["url"] != a.call("subscriptions/1/access")["url"]
         print("3x-ui creation, signed client handoff, replacement and replay passed")
+        current = a.call("subscriptions/1/access")["url"]
+        assert a.call("subscription-imports", {"url": current})["key_ids"] == [1]
+        assert b.call("subscription-imports", {"url": current}, expected=409)["code"] == "subscription_owned"
+        a.call("subscription-imports", {"url": "https://example.invalid/s/abc"}, expected=404)
+        sub = secrets.token_hex(16)
+        panel_name = "external_" + secrets.token_hex(8)
+        client = {"email": panel_name, "subId": sub, "limitIp": 2, "enable": True,
+                  "totalGB": 1073741824, "expiryTime": int(time.time() + 86400) * 1000}
+        with urlopen(Request("http://127.0.0.1:19245/qa/panel/api/clients/add",
+                             json.dumps({"client": client, "inboundIds": [1]}).encode(),
+                             {"Authorization": "Bearer " + auth, "Content-Type": "application/json"})) as r:
+            assert json.load(r)["success"]
+        url = current.rsplit("/", 1)[0] + "/" + sub
+        attached = a.call("subscription-imports", {"url": url})
+        assert attached == {"state": "completed", "key_ids": [2], "groups": []}, attached
+        assert a.call("subscription-imports", {"url": url}) == attached
+        assert a.call("subscriptions/2/access")["url"] == url
+        with sqlite3.connect(database) as db:
+            name, limit = db.execute("SELECT panel_email, traffic_limit FROM vpn_keys WHERE id=2").fetchone()
+            assert name.startswith("site_") and limit == 1073741824
+        print("Import of external client, identity rename, ownership checks and repeat passed")
+        with sqlite3.connect(database) as db:
+            db.execute("INSERT INTO tariff_groups(id,name,subscription_parent_group_id) VALUES(2,'addon',1)")
+            db.execute("INSERT INTO tariffs(id,name,duration_days,group_id) VALUES(3,'extra',7,2)")
+            db.execute("UPDATE vpn_keys SET tariff_id=3 WHERE id=2")
+        assert [x["id"] for x in a.call("subscriptions/2/host-candidates")["hosts"]] == [1]
+        b.call("subscriptions/2/host", {"host_id": 1}, idem="bind", expected=404)
+        bind = a.call("subscriptions/2/host", {"host_id": 1}, idem="bind")
+        assert bind["ok"] and a.call("subscriptions/2/host", {"host_id": 1}, idem="bind") == bind
+        with sqlite3.connect(database) as db:
+            status = db.execute("SELECT state FROM subscription_composition_sync WHERE host_key_id=1").fetchone()
+            assert status == ("synced",), status
+        print("3x-ui composition, ownership and replay passed")
     return a
 
 

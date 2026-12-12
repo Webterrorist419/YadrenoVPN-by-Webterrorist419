@@ -399,7 +399,8 @@ pub async fn process(app: &App, uid: i64, id: &str, action: &str) -> Result<Valu
     };
     if v["status"] == "pending"
         && !v["operation_id"].is_null()
-        && matches!(action, "start" | "check")
+        && (matches!(action, "start" | "check")
+            || (action == "recover" && !v["provider_payment_id"].is_null()))
         && presentation == "link"
     {
         gateway::update(app, uid, &v).await?;

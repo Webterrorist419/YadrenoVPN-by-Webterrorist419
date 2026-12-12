@@ -297,6 +297,7 @@ pub async fn mutate(
                 "UPDATE payments SET vpn_key_id=NULL WHERE vpn_key_id=? AND user_id=?",
                 [kid, uid],
             )?;
+            tx.execute("DELETE FROM notification_log WHERE vpn_key_id=?", [kid])?;
             tx.execute("DELETE FROM vpn_keys WHERE id=? AND user_id=?", [kid, uid])?;
         }
         let result = complete(&tx, &op, state)?;

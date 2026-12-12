@@ -6,10 +6,10 @@ pub fn encode(v: &str) -> String {
         .collect::<String>()
         .replace('+', "%20")
 }
-fn truth(v: &Value) -> bool {
+pub fn truth(v: &Value) -> bool {
     *v == true || *v == 1 || matches!(s(v), "true" | "1")
 }
-fn integer(v: &Value) -> i64 {
+pub fn integer(v: &Value) -> i64 {
     v.as_i64().or_else(|| s(v).parse().ok()).unwrap_or_default()
 }
 pub fn selected(server: &Value, item: &Value) -> Result<bool> {
@@ -100,7 +100,21 @@ impl Panel {
         }
         Ok(panel)
     }
-    async fn call(&self, method: &str, path: &str, payload: Value) -> Result<Value> {
+    pub fn endpoint(server: &Value) -> String {
+        format!(
+            "{}://{}:{}/{}",
+            server["protocol"]
+                .as_str()
+                .unwrap_or("https")
+                .to_lowercase(),
+            s(&server["host"]).to_lowercase(),
+            n(&server["port"]),
+            s(&server["web_base_path"]).trim_matches('/')
+        )
+        .trim_end_matches('/')
+        .to_owned()
+    }
+    pub async fn call(&self, method: &str, path: &str, payload: Value) -> Result<Value> {
         let mut req = self
             .client
             .request(method.parse()?, format!("{}{path}", self.base))
@@ -149,7 +163,7 @@ impl Panel {
     pub fn client(v: &Value) -> &Value {
         v.get("client").filter(|x| x.is_object()).unwrap_or(v)
     }
-    fn ids(v: &Value) -> BTreeSet<i64> {
+    pub fn ids(v: &Value) -> BTreeSet<i64> {
         v.get("inboundIds")
             .or_else(|| Self::client(v).get("inboundIds"))
             .and_then(Value::as_array)
@@ -380,6 +394,11 @@ impl Panel {
             .as_ref()
             .map(|t| integer(&t["lastOnline"]))
             .unwrap_or_default();
+        let last = if last > 100_000_000_000 {
+            last / 1000
+        } else {
+            last
+        };
         let (kid, sub) = (n(&key["id"]), s(&key["sub_id"]).to_string());
         db::run(&app.db,move|c|{
             c.execute("UPDATE vpn_keys SET panel_term_expiry_ms=?,panel_term_enabled=?,panel_term_checked_at=unixepoch(),traffic_used=coalesce(?,traffic_used),traffic_updated_at=CASE WHEN ? IS NOT NULL THEN CURRENT_TIMESTAMP ELSE traffic_updated_at END,panel_last_activity_at=CASE WHEN ?>0 THEN max(coalesce(panel_last_activity_at,0),?) ELSE panel_last_activity_at END WHERE id=? AND sub_id=?",params![expiry,enabled,used,used,last,last,kid,sub])?;

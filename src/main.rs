@@ -1,15 +1,19 @@
 mod admin;
 mod api;
 mod auth;
+mod composition;
 mod config;
 mod db;
 mod gateway;
+mod identity;
 mod imports;
+mod jobs;
 mod keys;
 mod links;
 mod pages;
 mod panel;
 mod payment;
+mod subscriptions;
 mod telegram;
 mod ui;
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -87,7 +91,13 @@ fn fault(e: anyhow::Error) -> Response {
         | "service_unavailable"
         | "panel_unavailable" => 503,
         "internal_error" => 500,
-        "login_taken" | "operation_pending" | "idempotency_conflict" | "order_unavailable" => 409,
+        "subscription_owned"
+        | "subscription_ambiguous"
+        | "subscription_group_unavailable"
+        | "login_taken"
+        | "operation_pending"
+        | "idempotency_conflict"
+        | "order_unavailable" => 409,
         _ => 400,
     };
     (
@@ -209,6 +219,7 @@ async fn main() -> Result<()> {
             .await
             .map_err(|_| anyhow!("Telegram getMe failed"))?;
         tokio::spawn(telegram::listen(app.clone()));
+        jobs::start(app.clone());
     }
     tracing::info!(port, enabled, "ready");
     axum::serve(listener, router)

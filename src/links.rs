@@ -201,6 +201,7 @@ pub async fn web(app: &App, route: &str, u: Value, b: Value) -> Result<Response>
         require(one(&tx,"SELECT 1 FROM account_operations WHERE user_id IN (?,?) AND result_json IS NULL LIMIT 1",[uid,owner])?.is_null(),"operation_pending")?;
         if uid!=owner{merge(&tx,uid,owner)?;}
         else{tx.execute("UPDATE users SET telegram_id=?,username=?,first_name=?,last_name=? WHERE id=? AND telegram_id IS NULL",params![tg,r["telegram_username"].as_str(),r["telegram_first_name"].as_str(),r["telegram_last_name"].as_str(),uid])?;}
+        identity::queue(&tx,owner)?;
         tx.execute("UPDATE account_sessions SET revoked_at=unixepoch() WHERE user_id IN (?,?)",[uid,owner])?;
         tx.execute("DELETE FROM account_email_tokens WHERE user_id IN (?,?)",[uid,owner])?;
         tx.execute("DELETE FROM auth_challenges WHERE user_id IN (?,?)",[uid,owner])?;
