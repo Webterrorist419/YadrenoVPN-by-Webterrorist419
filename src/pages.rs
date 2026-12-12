@@ -343,13 +343,12 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
     }
     let raw = one(
         c,
-        "SELECT coalesce(text_custom,text_default) AS text,coalesce(buttons_custom,buttons_default) AS buttons,coalesce(image_custom,image_default) AS media,coalesce(media_type_custom,media_type_default) AS kind FROM pages WHERE page_key=?",
+        "SELECT coalesce(text_custom,text_default) AS text,buttons_custom,buttons_default,coalesce(image_custom,image_default) AS media,coalesce(media_type_custom,media_type_default) AS kind FROM pages WHERE page_key=? AND page_kind IN ('core','custom','legacy_custom')",
         [view],
     )?;
     require(!raw.is_null(), "action_unavailable")?;
     let text = expand(s(&raw["text"]), &vars);
-    let mut buttons = serde_json::from_str::<Vec<Value>>(s(&raw["buttons"])).unwrap_or_default();
-    buttons.sort_by_key(|x| (n(&x["row"]), n(&x["col"])));
+    let buttons = editor::buttons(&raw);
     let mut keyboard = BTreeMap::<(i64, usize), Vec<Value>>::new();
     for x in buttons {
         let id = s(&x["id"]);
@@ -416,7 +415,10 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
             _ if action.contains_key(id) => add(label, &action[id]),
             _ => match s(&x["action_type"]) {
                 "url" => {
-                    if value.starts_with("https://") || value.starts_with("tg://") {
+                    if value.starts_with("https://")
+                        || value.starts_with("http://")
+                        || value.starts_with("tg://")
+                    {
                         group.push(json!({"text":label,"url":value}));
                     }
                 }

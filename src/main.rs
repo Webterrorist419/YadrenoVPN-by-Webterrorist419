@@ -1,10 +1,12 @@
 mod admin;
 mod api;
+mod audience;
 mod auth;
 mod backup;
 mod composition;
 mod config;
 mod db;
+mod editor;
 mod finance;
 mod gateway;
 mod identity;

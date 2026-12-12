@@ -200,11 +200,20 @@ pub async fn handle(
     let id = arg.parse::<i64>().unwrap_or_default();
     let text = s(&message["text"]).trim();
     let back = "admin_panel";
+    if matches!(action, "admin_page" | "admin_pages" | "admin_ed") {
+        return editor::handle(app, chat, command, message, &previous).await;
+    }
     if action.starts_with("admin_provider")
         || action.starts_with("admin_refs")
         || matches!(action, "admin_rate_edit" | "admin_rate_save")
     {
         return finance::handle(app, chat, &args, message, &previous).await;
+    }
+    if matches!(
+        action,
+        "admin_broadcast" | "admin_audience" | "admin_compose" | "admin_preview" | "admin_send"
+    ) {
+        return audience::handle(app, chat, &args, message, &previous).await;
     }
     if action == "admin_backup" {
         let message = match backup::send(app, Some(chat)).await {
@@ -227,7 +236,7 @@ pub async fn handle(
     if matches!(action, "admin_inbounds" | "admin_select" | "admin_save") {
         return inbounds(app, chat, &args, &previous).await;
     }
-    let prompt = match action {
+    let prompt: Option<(String, String)> = match action {
         "admin_addserver" => Some((
             "admin_newserver".to_string(),
             "Название | https://host:port/path | API-токен | 3.12.0".into(),
@@ -251,11 +260,8 @@ pub async fn handle(
             format!("admin_newpromo:{arg}"),
             "Код | % | дней | лимит".into(),
         )),
-        "admin_editpage" => Some((format!("admin_text:{arg}"), format!("📝 {arg} · HTML"))),
-        "admin_editbuttons" => Some((format!("admin_buttons:{arg}"), format!("⌨️ {arg} · JSON"))),
         "admin_editname" => Some((format!("admin_tariffname:{id}"), "✏️ Название".into())),
         "admin_editprice" => Some((format!("admin_tariffprice:{id}"), "💳 100.00".into())),
-        "admin_broadcast" => Some(("admin_preview".into(), "📣".into())),
         _ => None,
     };
     if let Some((next, label)) = prompt {
@@ -295,46 +301,6 @@ pub async fn handle(
     if action == "admin_answer" {
         support(app, chat, id, message).await?;
         return Ok(menu(app, "✅", vec![], back));
-    }
-    if action == "admin_preview" {
-        let nonce = token(8);
-        remember(
-            app,
-            chat,
-            json!({"mid":message["message_id"],"nonce":nonce}),
-        )
-        .await;
-        return Ok(menu(
-            app,
-            &format!("📢\n{}", html(text)),
-            vec![line("✅", &format!("admin_send:{nonce}"))],
-            back,
-        ));
-    }
-    if action == "admin_send" {
-        require(
-            !arg.is_empty() && previous["nonce"] == arg && n(&previous["mid"]) > 0,
-            "access_denied",
-        )?;
-        let app = app.clone();
-        let message_id = n(&previous["mid"]);
-        tokio::spawn(async move {
-            let mut last = 0;
-            let mut sent = 0;
-            loop {
-                let Ok(users)=db::run(&app.db,move|c|rows(c,"SELECT id,telegram_id FROM users WHERE id>? AND is_banned=0 AND is_bot_blocked=0 AND deletion_pending=0 AND merged_into_user_id IS NULL AND telegram_id IS NOT NULL ORDER BY id LIMIT 100",[last])).await else{break};
-                if users.is_empty() {
-                    break;
-                }
-                for u in users {
-                    last = n(&u["id"]);
-                    if telegram::call(&app,"copyMessage",json!({"chat_id":u["telegram_id"],"from_chat_id":chat,"message_id":message_id})).await.is_ok(){sent+=1;}
-                    tokio::time::sleep(std::time::Duration::from_millis(54)).await;
-                }
-            }
-            let _ = telegram::deliver(&app, chat, 0, page(&format!("📢 ✅ {sent}"), vec![])).await;
-        });
-        return Ok(page("📢 …", vec![]));
     }
     let owned = app.clone();
     let cmd = command.to_string();
@@ -417,9 +383,6 @@ pub async fn handle(
                 tab="admin_marketing";
             },
             "admin_promo_toggle"=>{tx.execute("UPDATE promo_codes SET is_active=1-is_active WHERE id=?",[id])?;tab="admin_marketing";},
-            "admin_text"=>{tx.execute("UPDATE pages SET text_custom=?,updated_at=CURRENT_TIMESTAMP WHERE page_key=?",[text,arg])?;tab="admin_page";},
-            "admin_buttons"=>{let _:Vec<Value>=serde_json::from_str(text)?;tx.execute("UPDATE pages SET buttons_custom=?,updated_at=CURRENT_TIMESTAMP WHERE page_key=?",[text,arg])?;tab="admin_page";},
-            "admin_resetpage"=>{tx.execute("UPDATE pages SET text_custom=NULL,buttons_custom=NULL,updated_at=CURRENT_TIMESTAMP WHERE page_key=?",[arg])?;tab="admin_page";},
             _=>{}
         }
         match tab{
@@ -483,13 +446,11 @@ pub async fn handle(
                 buttons.push(line("🗑",&format!("admin_confirmdel:{id}")));
             },
             "admin_confirmdel"=>{title="🗑️ ?".into();buttons.push(line("✅",&format!("admin_deletetariff:{id}")));},
-            "admin_users"=>{
-                title=tr("admin_misc.admin_main_menu_kb.3");
-                buttons.push(vec![btn("➕","admin_adduser"),btn(&tr("admin_users.users_menu_kb.2"),"admin_find")]);
-                for user in rows(&tx,"SELECT id,telegram_id,username,account_name FROM users WHERE merged_into_user_id IS NULL ORDER BY id DESC LIMIT 20 OFFSET ?",[id.max(0)])?{
-                    buttons.push(line(&format!("#{} · {} · {}",user["id"],user["telegram_id"],user["username"].as_str().unwrap_or(s(&user["account_name"]))),&format!("admin_user:{}",user["id"])));
-                }
-                buttons.push(vec![btn("◀️",&format!("admin_users:{}",(id-20).max(0))),btn("▶️",&format!("admin_users:{}",id+20))]);
+            "admin_users"|"admin_filters"=>{
+                let filters=tab=="admin_filters";
+                let mask=u16::try_from(if filters{id}else{numeric(2)})?;
+                (title,buttons)=audience::directory(app,&tx,filters,mask,id)?;
+                if filters {parent="admin_users";}
             },
             "admin_user"=>{
                 parent="admin_users";
@@ -521,18 +482,6 @@ pub async fn handle(
                 buttons.push(line("📝 Страницы","admin_pages"));
                 buttons.push(line("📦 Создать резервную копию","admin_backup"));
                 for (i,key) in FLAGS.iter().enumerate(){if (5..=17).contains(&i){continue} buttons.push(line(&format!("{} {key}",if setting(&tx,key)?=="1"{"✅"}else{"⬜"}),&format!("admin_flag:{i}")));}
-            },
-            "admin_pages"=>{
-                title="📝 Страницы".into();parent="admin_bot_settings";
-                for row in rows(&tx,"SELECT page_key FROM pages ORDER BY page_key LIMIT 95",[])?{
-                    let key=s(&row["page_key"]);buttons.push(line(key,&format!("admin_page:{key}")));
-                }
-            },
-            "admin_page"=>{
-                parent="admin_pages";
-                let p=one(&tx,"SELECT coalesce(text_custom,text_default) AS text FROM pages WHERE page_key=?",[arg])?;
-                title=html(s(&p["text"]));
-                buttons.push(vec![btn("✏️",&format!("admin_editpage:{arg}")),btn("⌨️",&format!("admin_editbuttons:{arg}")),btn("↩️",&format!("admin_resetpage:{arg}"))]);
             },
             _=>bail!(Fault("action_unavailable"))
         }

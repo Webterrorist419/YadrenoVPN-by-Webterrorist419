@@ -96,6 +96,47 @@ def run(executable, fixture):
             assert "admin_pages" in settings
             assert "cmd_back_main" in screen(5, 2, "cmd_my_keys")[1]
             print("Telegram getMe, polling, /start, keyboard colors and admin isolation passed")
+            assert "admin_filters:0" in screen(200, 1, "admin_users")[1]
+            assert "admin_filters:256" in screen(201, 1, "admin_filters:0")[1]
+            assert "admin_users:0:64" in screen(202, 1, "admin_filters:64")[1]
+            assert "admin_audience:2" in screen(203, 1, "admin_broadcast")[1]
+            assert "admin_compose:3" not in screen(204, 1, "admin_audience:3")[1]
+            assert "admin_compose:2" in screen(205, 1, "admin_audience:2")[1]
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                db.execute("UPDATE users SET is_bot_blocked=1 WHERE telegram_id=2")
+            screen(206, 1, "admin_compose:2")
+            incoming.put({"update_id":207,"message":{"message_id":207, "from":{"id":1},
+                          "chat":{"id":1,"type":"private"}, "text":"local preview only"}})
+            method, preview = outgoing.get(timeout=10)
+            assert method == "copyMessage" and preview["chat_id"] == 1
+            confirmation = outgoing.get(timeout=10)[1]
+            assert "Получателей 1" in confirmation["text"]
+            button = confirmation["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+            assert button.startswith("admin_send:")
+            update(208, 1, button)
+            sent = [outgoing.get(timeout=10) for _ in range(3)]
+            assert [data["chat_id"] for method,data in sent if method=="copyMessage"] == [1]
+            assert any("Доставлено 1" in data.get("text","") for _,data in sent)
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                db.execute("UPDATE users SET is_bot_blocked=0 WHERE telegram_id=2")
+            print("Directory filters, broadcast preview, confirmation and blocked recipient exclusion passed")
+            _, page_buttons = screen(209,1,"admin_page:main")
+            item = next(k for k,v in page_buttons.items() if k.startswith("admin_ed:button:") and "Подписки" in v["text"])
+            _, editing = screen(210,1,item)
+            rename = next(k for k in editing if k.startswith("admin_ed:name:"))
+            screen(211,1,rename)
+            incoming.put({"update_id":212,"message":{"message_id":212,"from":{"id":1},
+                         "chat":{"id":1,"type":"private"},"text":"Мои тестовые подписки"}})
+            assert outgoing.get(timeout=10)[1]["chat_id"] == 1
+            _, modified = screen(213,2,"/start")
+            assert modified["cmd_my_keys"]["text"] == "Мои тестовые подписки"
+            assert modified["cmd_buy"] == main["cmd_buy"]
+            _, saved = screen(214,1,"admin_page:main")
+            question = next(k for k in saved if k.startswith("admin_ed:confirm:"))
+            _, pending = screen(215,1,question)
+            screen(216,1,next(k for k in pending if k.startswith("admin_ed:reset:")))
+            assert screen(217,2,"/start")[1]["cmd_my_keys"] == main["cmd_my_keys"]
+            print("Page editor, selective override and confirmed restore passed")
             if "QA_XUI_TOKEN_FILE" in os.environ:
                 with sqlite3.connect(Path(work, "data/vpn_bot.db")) as db:
                     auth = Path(os.environ["QA_XUI_TOKEN_FILE"]).read_text().split(":", 1)[1].strip()
