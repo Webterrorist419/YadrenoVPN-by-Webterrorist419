@@ -150,14 +150,41 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
                 .ok_or(Fault("tariff_unavailable"))?;
             vars.insert("payment_tariff".into(), html(s(&t["name"])));
             vars.insert("payment_amount".into(), money(t));
+            let mut prefix = "pay";
+            if kid > 0 {
+                view = "payment_method_select_renewal";
+                vars.extend(key_vars(&api::summary(c, uid, kid)?, &texts));
+            }
+            if ctx["partial"] == true {
+                let base = s(&t["base_currency"]);
+                let due = n(&t["payable_amount_minor"]);
+                let paid = n(&user["personal_balance"]).max(0).min(due);
+                if paid > 0 {
+                    view = "payment_method_select_surcharge";
+                    vars.insert(
+                        "payment_balance_deduct".into(),
+                        format!("{} {base}", payment::amount(paid, base)),
+                    );
+                    vars.insert(
+                        "payment_remaining".into(),
+                        format!("{} {base}", payment::amount(due - paid, base)),
+                    );
+                    prefix = "surcharge";
+                }
+            }
             for m in t["payment_methods"].as_array().unwrap() {
                 let method = s(&m["id"]);
+                if method == "balance"
+                    && (n(&user["personal_balance"]) <= 0 || prefix == "surcharge")
+                {
+                    continue;
+                }
                 let id = if method == "balance" {
                     "btn_intent_balance".into()
                 } else {
                     format!("btn_intent_provider_{method}")
                 };
-                action.insert(id, format!("pay:{kid}:{sid}:{method}"));
+                action.insert(id, format!("{prefix}:{kid}:{sid}:{method}"));
             }
             action.insert("btn_intent_cancel".into(), "cmd_buy".into());
         }
@@ -355,6 +382,52 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         );
         vars.insert("deleted_keys".into(), s(&ctx["deleted_keys"]).into());
     }
+    let balance_enabled = api::balance_enabled(c)?;
+    let base = setting(c, "base_currency")?;
+    vars.insert("payment_base_currency".into(), html(&base));
+    if view == "payment_method_select_topup" {
+        let nominal = n(&ctx["nominal"]);
+        require(balance_enabled && nominal > 0, "action_unavailable")?;
+        let amount = format!("{} {base}", payment::amount(nominal, &base));
+        vars.insert("payment_nominal".into(), amount.clone());
+        vars.insert("payment_amount".into(), amount);
+        for m in payment::methods(c, false, true)? {
+            let method = s(&m["id"]);
+            action.insert(
+                format!("btn_intent_provider_{method}"),
+                format!("fund:{nominal}:{method}"),
+            );
+        }
+        action.insert("btn_intent_cancel".into(), "cmd_balance_topup".into());
+    }
+    let pay = &ctx["payment"];
+    if let Some(id) = pay["order_id"].as_str() {
+        let nominal = format!(
+            "{} {}",
+            payment::amount(n(&pay["nominal_amount_minor"]), s(&pay["base_currency"])),
+            s(&pay["base_currency"])
+        );
+        let amount = format!(
+            "{} {}",
+            s(&pay["charge_amount"]),
+            s(&pay["charge_currency"])
+        );
+        vars.insert("payment_tariff".into(), html(s(&pay["description"])));
+        for name in ["payment_nominal", "платеж_номинал"] {
+            vars.insert(name.into(), nominal.clone());
+        }
+        for name in ["payment_amount", "платеж_сумма"] {
+            vars.insert(name.into(), amount.clone());
+        }
+        if kid > 0 {
+            vars.extend(key_vars(&api::summary(c, uid, kid)?, &texts));
+        }
+        if pay["can_check"] == true {
+            action.insert("btn_intent_check".into(), format!("order:{id}"));
+        }
+        action.insert("btn_intent_cancel".into(), format!("cancel:{id}"));
+        action.insert("btn_intent_methods".into(), format!("methods:{id}"));
+    }
     let text = expand(s(&raw["text"]), &vars);
     let buttons = editor::buttons(&raw);
     let mut keyboard = BTreeMap::<(i64, usize), Vec<Value>>::new();
@@ -418,6 +491,9 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
                     group.push(json!({"text":label,"url":url}));
                 }
             }
+            "btn_intent_open" if s(&pay["payment_url"]).starts_with("https://") => {
+                group.push(json!({"text":label,"url":pay["payment_url"]}))
+            }
             "btn_enter_promo" => add(label, "promo"),
             "btn_tariff_back" => add(label, "cmd_my_keys"),
             _ if action.contains_key(id) => add(label, &action[id]),
@@ -437,7 +513,8 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
                 }
                 "internal" => {
                     if !(value == "cmd_trial" && offer["eligible"] != true
-                        || value == "cmd_referral" && !referral)
+                        || value == "cmd_referral" && !referral
+                        || value == "cmd_balance_topup" && !balance_enabled)
                     {
                         add(label, &value)
                     }

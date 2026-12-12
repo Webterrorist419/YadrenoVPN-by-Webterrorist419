@@ -141,8 +141,7 @@ async fn create(app: &App, v: &Value, k: &Value) -> Result<(String, String)> {
             )
         }
         "stripe" => {
-            let quote: Value = serde_json::from_str(s(&v["pricing_json"]))?;
-            let units = n(&quote["charge_minor"]).to_string();
+            let units = settlement::minor(v)?.to_string();
             let r = send(
                 http.post(STRIPE)
                     .bearer_auth(s(&k["stripe_secret_key"]))
@@ -392,20 +391,88 @@ async fn check(http: &Client, v: &Value, k: &Value) -> Result<bool> {
     };
     Ok(verified(v, &result))
 }
-pub async fn update(app: &App, uid: i64, v: &Value) -> Result<()> {
-    let k = db::run(&app.db, |c| {
+async fn config(app: &App) -> Result<Value> {
+    db::run(&app.db, |c| {
         let mut settings = json!({});
         for row in rows(c, "SELECT key,value FROM settings", [])? {
             settings[s(&row["key"])] = row["value"].clone();
         }
         Ok(settings)
     })
-    .await?;
+    .await
+}
+pub async fn cancel(app: &App, uid: i64, v: &Value) -> Result<()> {
+    let Some(ext) = v["provider_payment_id"].as_str() else {
+        return Ok(());
+    };
+    settlement::validate(v)?;
+    let method = s(&v["payment_type"]);
+    if matches!(method, "stars" | "cards" | "crypto") {
+        return Ok(());
+    }
+    let k = config(app).await?;
+    if method == "cryptobot" {
+        let token = s(&k["cryptobot_api_token"]);
+        let resp = send(
+            app.http
+                .get(format!("{CRYPTO}/getInvoices"))
+                .header("Crypto-Pay-API-Token", token)
+                .query(&[("invoice_ids", ext)]),
+        )
+        .await?;
+        let item = &resp["result"]["items"][0];
+        require(
+            resp["ok"] == true
+                && string(&item["invoice_id"]) == ext
+                && item["currency_type"] == "fiat"
+                && item["payload"] == v["order_id"]
+                && money(v, &item["amount"], &item["fiat"]),
+            ERR,
+        )?;
+        match s(&item["status"]) {
+            "active" => {
+                let deleted = send(
+                    app.http
+                        .post(format!("{CRYPTO}/deleteInvoice"))
+                        .header("Crypto-Pay-API-Token", token)
+                        .json(&json!({"invoice_id":ext.parse::<i64>()?})),
+                )
+                .await?;
+                require(deleted["ok"] == true && deleted["result"] == true, ERR)?;
+                return Ok(());
+            }
+            "expired" => return Ok(()),
+            "paid" => {}
+            _ => bail!(Fault(ERR)),
+        }
+    } else if !check(&app.http, v, &k).await? {
+        return require(method != "wata", "order_unavailable");
+    }
+    let id = s(&v["order_id"]).to_string();
+    db::run(&app.db, move |c| payment::confirmed(c, uid, &id)).await
+}
+
+fn claim(c: &Connection, id: &str, method: &str) -> Result<()> {
+    let safe = matches!(method, "yookassa_qr" | "stripe" | "paypal" | "crypto");
+    require(c.execute("INSERT INTO payment_effects(order_id,effect_name) VALUES(?,'rust_invoice_create')
+        ON CONFLICT(order_id,effect_name) DO UPDATE SET attempts=attempts+1,updated_at=CURRENT_TIMESTAMP
+        WHERE ? AND status='started' AND created_at>=datetime('now','-5 hours')",params![id,safe])?==1,"payment_preparation_pending")
+}
+
+pub async fn update(app: &App, uid: i64, v: &Value) -> Result<()> {
+    let k = config(app).await?;
     let id = s(&v["order_id"]).to_string();
     if v["provider_payment_id"].is_null() {
+        let order = id.clone();
+        let method = s(&v["payment_type"]).to_owned();
+        db::run(&app.db, move |c| claim(c, &order, &method)).await?;
         let (ext, url) = create(app, v, &k).await?;
         db::run(&app.db,move|c|{
-            c.execute("INSERT INTO payment_provider_orders(order_id,provider_id,payment_type,provider_payment_id,payment_url,purpose,charge_amount,charge_currency) SELECT order_id,payment_type,payment_type,?,?,purpose,charge_amount,charge_currency FROM payments WHERE order_id=? AND user_id=? AND status='pending'",params![ext,url,id,uid])?;
+            let tx=c.transaction()?;
+            require(tx.execute("INSERT INTO payment_provider_orders(order_id,provider_id,payment_type,provider_payment_id,payment_url,purpose,charge_amount,charge_currency) SELECT order_id,payment_type,payment_type,?,?,purpose,charge_amount,charge_currency FROM payments WHERE order_id=? AND user_id=? AND status='pending'
+                ON CONFLICT(order_id) DO UPDATE SET payment_url=excluded.payment_url,provider_payment_id=excluded.provider_payment_id WHERE payment_provider_orders.provider_payment_id IS NULL AND payment_provider_orders.payment_type=excluded.payment_type",params![ext,url,id,uid])?==1,ERR)?;
+            settlement::record(&tx,&id,"rust_invoice_create",json!({}))?;
+            tx.commit()?;
             Ok(())
         }).await?;
     } else if check(&app.http, v, &k).await? {

@@ -203,8 +203,26 @@ def run(executable, fixture):
                 with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
                     assert db.execute("SELECT count(*) FROM vpn_keys").fetchone() == (2,)
                     assert db.execute("SELECT status FROM payments WHERE order_id=?", (invoice["payload"],)).fetchone() == ("paid",)
-                    assert db.execute("SELECT provider_id,provider_payment_id,status FROM payment_provider_orders WHERE order_id=?", (invoice["payload"],)).fetchone() == ("telegram","local-stars-receipt","succeeded")
+                    assert db.execute("SELECT provider_id,provider_payment_id,status FROM payment_provider_orders WHERE order_id=?", (invoice["payload"],)).fetchone() == ("stars","local-stars-receipt","succeeded")
                 print("Stars invoice, invalid amount rejection and duplicate confirmation passed")
+                with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                    for key,value in [("referral_enabled","1"),("referral_reward_type","balance"),("cards_enabled","1"),("cards_provider_token","qa-token"),("cards_currency","RUB"),("cards_yookassa_receipt","1")]:
+                        db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",(key,value))
+                assert "RUB" in screen(251,2,"balance_topup")[0]
+                incoming.put({"update_id":252,"message":{"message_id":252,"from":{"id":2},"chat":{"id":2,"type":"private"},"text":"120,10"}})
+                method,response=outgoing.get(timeout=10)
+                assert any(b.get("callback_data")=="fund:12010:cards" for row in response["reply_markup"]["inline_keyboard"] for b in row)
+                update(253,2,"fund:12010:cards")
+                method,invoice=outgoing.get(timeout=10)
+                assert method=="sendInvoice" and invoice["prices"][0]["amount"]==12010
+                assert json.loads(invoice["provider_data"])["receipt"]["items"][0]["amount"]["value"]=="120.10"
+                for i in [254,255]:
+                    incoming.put({"update_id":i,"message":{"message_id":i,"chat":{"id":2,"type":"private"},"from":{"id":2},
+                        "successful_payment":{"currency":"RUB","total_amount":12010,"invoice_payload":invoice["payload"],"telegram_payment_charge_id":"local-card"}}})
+                    assert "120.10" in outgoing.get(timeout=10)[1]["text"]
+                with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                    assert db.execute("SELECT personal_balance FROM users WHERE telegram_id=2").fetchone()==(12010,)
+                print("Telegram top-up, card receipt and exactly one credit passed")
             assert "admin_providers" in screen(146,1,"admin_payments")[1]
             assert "admin_provider:stripe" in screen(147,1,"admin_providers")[1]
             assert "admin_provider_edit:stripe:0" in screen(148,1,"admin_provider:stripe")[1]

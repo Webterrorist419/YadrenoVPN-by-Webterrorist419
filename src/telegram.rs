@@ -204,7 +204,7 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
     let checkout = &update["pre_checkout_query"];
     if !checkout.is_null() {
         let copy = checkout.clone();
-        let ok = db::run(&app.db, move |c| invoice_check(c, chat, &copy, false))
+        let ok = db::run(&app.db, move |c| invoice::check(c, chat, &copy, false))
             .await
             .is_ok();
         let mut answer = json!({"pre_checkout_query_id":checkout["id"],"ok":ok});
@@ -272,7 +272,20 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
             json!({"callback_query_id":cb["id"]}),
         )
         .await;
-        s(&cb["data"]).to_string()
+        match s(&cb["data"]) {
+            "buy_key" => "cmd_buy",
+            "my_keys" => "cmd_my_keys",
+            "help" => "cmd_help",
+            "start" => "cmd_back_main",
+            "trial_subscription" => "cmd_trial",
+            "referral_system" => "cmd_referral",
+            "support_start" => "cmd_support",
+            "route:profile" => "cmd_profile",
+            "show_id" => "cmd_show_id",
+            "balance_topup" => "cmd_balance_topup",
+            value => value,
+        }
+        .to_owned()
     };
     let mid = if cb.is_null() {
         0
@@ -338,7 +351,7 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
         let data = message["successful_payment"].clone();
         let order = s(&data["invoice_payload"]).to_string();
         let _guard = keys::lock(uid).lock().await;
-        db::run(&app.db, move |c| invoice_check(c, chat, &data, true)).await?;
+        db::run(&app.db, move |c| invoice::check(c, chat, &data, true)).await?;
         command = format!("order:{order}");
     }
     let view = if command.starts_with("admin_") {
@@ -349,51 +362,6 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
     };
     if !view.is_null() {
         deliver(app, chat, mid, view).await?;
-    }
-    Ok(())
-}
-fn invoice_check(c: &mut Connection, chat: i64, p: &Value, paid: bool) -> Result<()> {
-    let uid = n(&one(
-        c,
-        "SELECT id FROM users WHERE telegram_id=? AND is_banned=0 AND deletion_pending=0",
-        [chat],
-    )?["id"]);
-    let id = s(&p["invoice_payload"]);
-    let v = payment::order(c, uid, id)?;
-    let pricing: Value = serde_json::from_str(s(&v["pricing_json"]))?;
-    require(
-        matches!(s(&v["payment_type"]), "cards" | "stars")
-            && v["charge_currency"] == p["currency"]
-            && pricing["charge_minor"] == p["total_amount"]
-            && n(&p["total_amount"]) > 0
-            && !v["operation_id"].is_null(),
-        "order_unavailable",
-    )?;
-    if paid {
-        require(
-            !s(&p["telegram_payment_charge_id"]).is_empty(),
-            "order_unavailable",
-        )?;
-        let charge = s(&p["telegram_payment_charge_id"]);
-        let tx = c.transaction()?;
-        let other = one(
-            &tx,
-            "SELECT order_id FROM payment_provider_orders WHERE provider_id='telegram' AND provider_payment_id=? AND order_id<>?",
-            params![charge, id],
-        )?;
-        require(
-            other.is_null()
-                && (v["provider_payment_id"].is_null() || v["provider_payment_id"] == charge),
-            "order_unavailable",
-        )?;
-        if v["provider_payment_id"].is_null() {
-            require(v["status"] == "pending", "order_unavailable")?;
-            tx.execute("INSERT INTO payment_provider_orders(order_id,provider_id,payment_type,provider_payment_id,charge_amount,charge_currency,purpose) SELECT order_id,'telegram',payment_type,?,charge_amount,charge_currency,purpose FROM payments WHERE order_id=?",params![charge,id])?;
-        }
-        payment::fulfill(&tx, uid, id)?;
-        tx.commit()?;
-    } else {
-        require(v["status"] == "pending", "order_unavailable")?;
     }
     Ok(())
 }
@@ -418,11 +386,36 @@ async fn user_action(
     let target = match parts.as_slice() {
         ["cmd_help"] => "help",
         ["cmd_show_id"] => "show_id",
-        ["cmd_profile"] => "custom_profile",
+        ["cmd_profile"] | ["cmd_show_profile"] => "custom_profile",
         ["cmd_referral"] => "referral",
         ["cmd_my_keys"] => "my_keys",
         ["cmd_trial"] | ["trial", _] => "trial",
         ["cmd_buy"] => "prepayment",
+        ["cmd_balance_topup"] => {
+            require(
+                db::run(&app.db, |c| api::balance_enabled(c)).await?,
+                "action_unavailable",
+            )?;
+            remember(app, chat, json!({"next":"topup_amount"})).await;
+            "balance_topup_amount"
+        }
+        ["topup_amount"] => {
+            let currency = db::run(&app.db, |c| setting(c, "base_currency")).await?;
+            match payment::parse_amount(s(&message["text"]), &currency) {
+                Some(value) => {
+                    ctx["nominal"] = json!(value);
+                    "payment_method_select_topup"
+                }
+                None => {
+                    remember(app, chat, json!({"next":"topup_amount"})).await;
+                    "balance_topup_amount_invalid"
+                }
+            }
+        }
+        ["topup", _] => {
+            ctx = json!({"nominal":key});
+            "payment_method_select_topup"
+        }
         ["cmd_support"] => {
             remember(app, chat, json!({"next":"support"})).await;
             "support_start"
@@ -511,9 +504,37 @@ async fn user_action(
         }
         ["renew", _] => "payment_tariff_select",
         ["tariff", _, _] => "payment_method_select",
-        ["pay", _, _, method] => {
-            let data = json!({"purpose":if key==0{"key_purchase"}else{"key_renewal"},"key_id":(key>0).then_some(key),"tariff_id":sid,"payment_type":method});
+        ["pay" | "surcharge", _, _, method] | ["fund", _, method] => {
+            let data = if parts[0] == "fund" {
+                json!({"purpose":"balance_topup","nominal_amount_minor":key,"payment_type":method})
+            } else {
+                if *method == "balance" {
+                    let short =
+                        db::run(&app.db, move |c| {
+                            require(api::balance_enabled(c)?, "action_unavailable")?;
+                            let amount = n(&one(
+                                c,
+                                "SELECT personal_balance FROM users WHERE id=?",
+                                [uid],
+                            )?["personal_balance"]);
+                            let cost = n(&one(
+                                c,
+                                "SELECT price_minor FROM tariffs WHERE id=?",
+                                [sid],
+                            )?["price_minor"]);
+                            Ok(amount < payment::discounted(cost, payment::discount(c, uid)?)?)
+                        })
+                        .await?;
+                    if short {
+                        ctx["partial"] = json!(true);
+                        return render(app, uid, "payment_method_select", ctx).await;
+                    }
+                }
+                json!({"purpose":if key==0{"key_purchase"}else{"key_renewal"},"key_id":(key>0).then_some(key),"tariff_id":sid,"payment_type":method,"use_balance":parts[0]=="surcharge"})
+            };
             let order = db::run(&app.db, move |c| {
+                let existing=one(c,"SELECT order_id FROM account_operations WHERE user_id=? AND kind='order.create' AND idempotency_key=?",params![uid,&idem])?;
+                if let Some(id)=existing["order_id"].as_str(){return Ok(id.to_owned())}
                 let q = payment::quote(c, uid, data, "telegram")?;
                 payment::create(c, uid, s(&q["quote_id"]), "telegram", &idem)
             })
@@ -521,9 +542,22 @@ async fn user_action(
             return checkout(app, uid, chat, &order, "start").await;
         }
         ["order", id] => return checkout(app, uid, chat, id, "check").await,
-        ["cancel", id] => {
-            payment::process(app, uid, id, "cancel").await?;
-            "payment_canceled"
+        [what @ ("cancel" | "methods"), id] => {
+            let v = payment::process(app, uid, id, "cancel").await?;
+            if v["status"] == "paid" {
+                return checkout(app, uid, chat, id, "read").await;
+            }
+            if *what == "methods" {
+                if v["purpose"] == "balance_topup" {
+                    ctx = json!({"nominal":v["nominal_amount_minor"]});
+                    "payment_method_select_topup"
+                } else {
+                    ctx = json!({"kid":v["subscription_id"],"sid":v["tariff_id"]});
+                    "payment_method_select"
+                }
+            } else {
+                "payment_canceled"
+            }
         }
         ["page", name] => name,
         _ => "main",
@@ -532,7 +566,13 @@ async fn user_action(
 }
 async fn checkout(app: &App, uid: i64, chat: i64, id: &str, action: &str) -> Result<Value> {
     let v = payment::process(app, uid, id, action).await?;
+    if v["status"] == "canceled" {
+        return render(app, uid, "payment_canceled", json!({})).await;
+    }
     if v["status"] == "paid" {
+        if v["purpose"] == "balance_topup" {
+            return render(app, uid, "balance_topup_result", json!({"payment":v})).await;
+        }
         if v["access_status"] == "ready" {
             return delivery(app, uid, n(&v["subscription_id"]), false).await;
         }
@@ -542,26 +582,25 @@ async fn checkout(app: &App, uid: i64, chat: i64, id: &str, action: &str) -> Res
         return render(app, uid, "demo_payment", json!({})).await;
     }
     if v["presentation"] == "telegram_invoice" {
-        let raw = payment::fetch(app, uid, id).await?;
-        let pricing: Value = serde_json::from_str(s(&raw["pricing_json"]))?;
-        let provider = if raw["payment_type"] == "cards" {
-            db::run(&app.db, |c| setting(c, "cards_provider_token")).await?
-        } else {
-            String::new()
-        };
-        call(app,"sendInvoice",json!({"chat_id":chat,"title":"WTPN","description":raw["description"],"payload":id,"provider_token":provider,"currency":v["charge_currency"],"prices":[{"label":"WTPN","amount":pricing["charge_minor"]}]})).await?;
+        invoice::issue(app, uid, id, Some(chat)).await?;
         return Ok(Value::Null);
     }
-    let mut kb = vec![];
-    if !v["payment_url"].is_null() {
-        kb.push(vec![json!({"text":format!("💳 {} {}",s(&v["charge_amount"]),s(&v["charge_currency"])),"url":v["payment_url"]})]);
+    let view = match s(&v["purpose"]) {
+        "balance_topup" => "payment_link_topup",
+        "key_renewal" => "payment_link_renewal",
+        _ => "qr_payment",
+    };
+    let mut result = render(
+        app,
+        uid,
+        view,
+        json!({"payment":v,"kid":v["subscription_id"]}),
+    )
+    .await?;
+    if !s(&v["payment_url"]).is_empty() {
+        result["qr"] = v["payment_url"].clone();
     }
-    kb.push(vec![
-        btn("🔄", &format!("order:{id}")),
-        btn("❌", &format!("cancel:{id}")),
-        home(app),
-    ]);
-    Ok(page(&format!("WTPN · <code>{}</code>", html(id)), kb))
+    Ok(result)
 }
 pub async fn delivery(app: &App, uid: i64, kid: i64, replaced: bool) -> Result<Value> {
     let access = keys::read(app, uid, kid, "access").await?;

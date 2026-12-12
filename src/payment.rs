@@ -68,6 +68,20 @@ pub fn scale(currency: &str) -> u32 {
 pub fn amount(minor: i64, currency: &str) -> String {
     Decimal::new(minor, scale(currency)).to_string()
 }
+pub fn parse_amount(input: &str, cur: &str) -> Option<i64> {
+    let value = input.trim().replace(',', ".");
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    let d = value
+        .parse::<Decimal>()
+        .ok()?
+        .checked_mul(Decimal::from(10i64.pow(scale(cur))))?;
+    if !d.fract().is_zero() {
+        return None;
+    }
+    d.to_i64().filter(|x| *x > 0)
+}
 fn convert(c: &Connection, minor: i64, from: &str, to: &str) -> Result<i64> {
     if from == to {
         return Ok(minor);
@@ -278,6 +292,7 @@ pub fn create(
     let debit = n(&q["balance_deduct_minor"]);
     if debit > 0 && kind != "demo" {
         balance(&tx, uid, -debit, s(&q["base_currency"]), &order)?;
+        settlement::record(&tx, &order, "balance_debit", json!({"amount_minor":debit}))?;
     }
     tx.execute("INSERT INTO account_operations(id,user_id,kind,idempotency_key,fingerprint,request_json,result_json,order_id,created_at,completed_at) VALUES(?,?,'order.create',?,?,?,?,?,unixepoch(),unixepoch())",params![token(24),uid,idem,digest(quote_id),json!({"quote_id":quote_id}).to_string(),json!({"order_id":order}).to_string(),order])?;
     if kind == "balance" || amount_minor == 0 && kind != "demo" {
@@ -289,7 +304,7 @@ pub fn create(
 pub fn order(c: &Connection, uid: i64, id: &str) -> Result<Value> {
     let v = one(
         c,
-        "SELECT p.*,t.tariff_json,t.pricing_json,r.provider_payment_id,r.payment_url,r.status AS provider_status,a.id AS operation_id FROM payments p LEFT JOIN payment_order_terms t ON t.order_id=p.order_id LEFT JOIN payment_provider_orders r ON r.order_id=p.order_id LEFT JOIN account_operations a ON a.order_id=p.order_id AND a.kind='order.create' WHERE p.order_id=? AND p.user_id=?",
+        "SELECT p.*,t.tariff_json,t.pricing_json,t.version AS terms_version,t.source AS terms_source,r.provider_id,r.payment_type AS bound_kind,r.charge_amount AS bound_amount,r.charge_currency AS bound_currency,r.purpose AS bound_purpose,r.metadata_json AS binding_json,r.provider_payment_id,r.payment_url,r.status AS provider_status,a.id AS operation_id FROM payments p LEFT JOIN payment_order_terms t ON t.order_id=p.order_id LEFT JOIN payment_provider_orders r ON r.order_id=p.order_id LEFT JOIN account_operations a ON a.order_id=p.order_id AND a.kind='order.create' WHERE p.order_id=? AND p.user_id=?",
         params![id, uid],
     )?;
     require(!v.is_null(), "order_unavailable")?;
@@ -301,46 +316,84 @@ pub(crate) fn fulfill(c: &Connection, uid: i64, id: &str) -> Result<()> {
         return Ok(());
     }
     require(
-        v["status"] == "pending" && v["payment_type"] != "demo" && !v["operation_id"].is_null(),
+        v["status"] == "pending"
+            && (!v["provider_confirmed_at"].is_null()
+                || v["provider_status"] == "succeeded"
+                || !v["operation_id"].is_null()
+                    && (v["payment_type"] == "balance"
+                        || s(&v["charge_amount"]).parse::<Decimal>()?.is_zero())),
         "order_unavailable",
     )?;
-    let tariff: Value = serde_json::from_str(s(&v["tariff_json"]))?;
-    let kid = match s(&v["purpose"]) {
-        "key_purchase" => Some(keys::draft(c, uid, &tariff)?),
-        "key_renewal" => {
-            let key = n(&v["vpn_key_id"]);
-            let old = api::owned(c, uid, key)?;
-            let days = n(&tariff["duration_days"]);
-            require(old["first_use_duration_ms"].is_null(), "action_unavailable")?;
-            let purchased =
-                (tariff["traffic_limit_gb"].as_f64().unwrap_or(0.0) * 1073741824.) as i64;
-            let base = if n(&old["traffic_limit"]) > 0 {
-                n(&old["traffic_limit"])
-            } else {
-                n(&old["traffic_used"])
-            };
-            let limit = if purchased > 0 {
-                base.checked_add(purchased).context("traffic overflow")?
-            } else {
-                0
-            };
-            c.execute("UPDATE vpn_keys SET expires_at=CASE WHEN ?=0 THEN NULL ELSE datetime(MAX(unixepoch(),coalesce(unixepoch(expires_at),0))+?*86400,'unixepoch') END,tariff_id=?,traffic_limit=?,traffic_limit_override=NULL,max_ips_override=NULL,traffic_notified_pct=100 WHERE id=? AND user_id=?",params![days,days,n(&tariff["id"]),limit,key,uid])?;
-            c.execute("INSERT INTO key_operation_log(vpn_key_id,user_id,operation_type,delta_days,source,reference_type,reference_id,expires_before,expires_after) SELECT id,user_id,'renew',?,'payment','order',?,?,expires_at FROM vpn_keys WHERE id=?",params![days,id,old["expires_at"].as_str(),key])?;
-            Some(key)
+    let tariff = settlement::validate(&v)?;
+    let debit = n(&v["balance_deduct_minor"]);
+    require(
+        debit >= 0 && debit <= n(&v["nominal_amount_minor"]),
+        "order_unavailable",
+    )?;
+    if debit > 0 && !settlement::debited(c, &v)? {
+        balance(c, uid, -debit, s(&v["base_currency"]), id)?;
+        settlement::record(c, id, "balance_debit", json!({"amount_minor":debit}))?;
+    }
+    let kid = if let Some(meta) = settlement::completed(c, id, "purpose")? {
+        settlement::applied(c, &v, &meta)?
+    } else {
+        let kid = match s(&v["purpose"]) {
+            "key_purchase" => Some(keys::draft(c, uid, &tariff)?),
+            "key_renewal" => {
+                let key = n(&v["vpn_key_id"]);
+                let old = api::owned(c, uid, key)?;
+                let days = n(&tariff["duration_days"]);
+                require(
+                    old["first_use_duration_ms"].is_null() && old["group_id"] == tariff["group_id"],
+                    "action_unavailable",
+                )?;
+                let purchased =
+                    (tariff["traffic_limit_gb"].as_f64().unwrap_or(0.0) * 1073741824.) as i64;
+                let base = if n(&old["traffic_limit"]) > 0 {
+                    n(&old["traffic_limit"])
+                } else {
+                    n(&old["traffic_used"])
+                };
+                let limit = if purchased > 0 {
+                    base.checked_add(purchased).context("traffic overflow")?
+                } else {
+                    0
+                };
+                c.execute("UPDATE vpn_keys SET expires_at=CASE WHEN ?=0 THEN NULL ELSE datetime(MAX(unixepoch(),coalesce(unixepoch(expires_at),0))+?*86400,'unixepoch') END,tariff_id=?,traffic_limit=?,traffic_limit_override=NULL,max_ips_override=NULL,traffic_notified_pct=100 WHERE id=? AND user_id=?",params![days,days,n(&tariff["id"]),limit,key,uid])?;
+                c.execute("INSERT INTO key_operation_log(vpn_key_id,user_id,operation_type,delta_days,source,reference_type,reference_id,expires_before,expires_after) SELECT id,user_id,'renew',?,'payment','order',?,?,expires_at FROM vpn_keys WHERE id=?",params![days,id,old["expires_at"].as_str(),key])?;
+                Some(key)
+            }
+            "balance_topup" => {
+                balance(
+                    c,
+                    uid,
+                    n(&v["nominal_amount_minor"]),
+                    s(&v["base_currency"]),
+                    id,
+                )?;
+                None
+            }
+            _ => bail!(Fault("order_unavailable")),
+        };
+        if let Some(kid) = kid {
+            c.execute("INSERT INTO key_entitlements(key_id,order_id,tariff_json) VALUES(?,?,?) ON CONFLICT(key_id) DO UPDATE SET order_id=excluded.order_id,tariff_json=excluded.tariff_json",params![kid,id,s(&v["tariff_json"])])?;
         }
-        "balance_topup" => {
-            balance(
-                c,
-                uid,
-                n(&v["nominal_amount_minor"]),
-                s(&v["base_currency"]),
-                id,
-            )?;
-            None
-        }
-        _ => bail!(Fault("order_unavailable")),
+        settlement::record(
+            c,
+            id,
+            "purpose",
+            json!({"key_id":kid,"operation":v["purpose"]}),
+        )?;
+        kid
     };
-    if let Some(pid) = v["promo_code_id"].as_i64() {
+    if let Some(pid) = v["promo_code_id"].as_i64()
+        && one(
+            c,
+            "SELECT status FROM promo_redemptions WHERE order_id=? AND user_id=? AND promo_code_id=?",
+            params![id, uid, pid],
+        )?["status"]
+            != "applied"
+    {
         require(c.execute("UPDATE promo_redemptions SET status='applied',applied_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='reserved'",[id])?==1,"order_unavailable")?;
         c.execute(
             "UPDATE promo_codes SET usage_count=usage_count+1 WHERE id=?",
@@ -354,7 +407,7 @@ pub(crate) fn fulfill(c: &Connection, uid: i64, id: &str) -> Result<()> {
     rewards::apply(c, &v)?;
     let needs_panel =
         v["purpose"] == "key_renewal" && n(&api::owned(c, uid, kid.unwrap())?["server_id"]) > 0;
-    c.execute("UPDATE payments SET status='paid',paid_at=CURRENT_TIMESTAMP,provider_confirmed_at=CURRENT_TIMESTAMP,fulfilled_at=CASE WHEN ? THEN NULL ELSE CURRENT_TIMESTAMP END,fulfillment_status=?,vpn_key_id=? WHERE order_id=?",params![needs_panel,if needs_panel{"pending"}else{"completed"},kid,id])?;
+    c.execute("UPDATE payments SET status='paid',paid_at=CURRENT_TIMESTAMP,provider_confirmed_at=coalesce(provider_confirmed_at,CURRENT_TIMESTAMP),fulfilled_at=CASE WHEN ? THEN NULL ELSE CURRENT_TIMESTAMP END,fulfillment_status=?,vpn_key_id=? WHERE order_id=?",params![needs_panel,if needs_panel{"pending"}else{"completed"},kid,id])?;
     c.execute(
         "UPDATE payment_provider_orders SET status='succeeded' WHERE order_id=?",
         [id],
@@ -362,6 +415,15 @@ pub(crate) fn fulfill(c: &Connection, uid: i64, id: &str) -> Result<()> {
     Ok(())
 }
 pub fn confirmed(c: &mut Connection, uid: i64, id: &str) -> Result<()> {
+    let v = order(c, uid, id)?;
+    if v["status"] == "paid" {
+        return Ok(());
+    }
+    if v["provider_confirmed_at"].is_null() {
+        let tx = c.transaction()?;
+        settlement::acknowledge(&tx, &v)?;
+        tx.commit()?;
+    }
     let tx = c.transaction()?;
     fulfill(&tx, uid, id)?;
     tx.commit()?;
@@ -375,12 +437,14 @@ fn cancel(c: &mut Connection, uid: i64, id: &str) -> Result<()> {
     }
     require(
         v["status"] == "pending"
-            && v["provider_payment_id"].is_null()
-            && !v["operation_id"].is_null(),
+            && v["provider_confirmed_at"].is_null()
+            && v["provider_status"] != "succeeded"
+            && settlement::completed(&tx, id, "purpose")?.is_none()
+            && v["origin_extension_id"].is_null(),
         "order_unavailable",
     )?;
     let amount = n(&v["balance_deduct_minor"]);
-    if amount > 0 && v["payment_type"] != "demo" {
+    if amount > 0 && v["payment_type"] != "demo" && settlement::debited(&tx, &v)? {
         balance(&tx, uid, amount, s(&v["base_currency"]), id)?;
     }
     tx.execute(
@@ -388,7 +452,7 @@ fn cancel(c: &mut Connection, uid: i64, id: &str) -> Result<()> {
         [id],
     )?;
     tx.execute(
-        "UPDATE promo_redemptions SET status='canceled' WHERE order_id=?",
+        "UPDATE promo_redemptions SET status='canceled' WHERE order_id=? AND status='reserved'",
         [id],
     )?;
     tx.commit()?;
@@ -401,7 +465,16 @@ pub async fn fetch(app: &App, uid: i64, id: &str) -> Result<Value> {
 pub async fn process(app: &App, uid: i64, id: &str, action: &str) -> Result<Value> {
     let guard = keys::lock(uid).lock().await;
     let mut v = fetch(app, uid, id).await?;
-    if action == "cancel" {
+    let pending = v["status"] == "pending";
+    if pending && (!v["provider_confirmed_at"].is_null() || v["provider_status"] == "succeeded") {
+        let order = id.to_string();
+        db::run(&app.db, move |c| confirmed(c, uid, &order)).await?;
+        v = fetch(app, uid, id).await?;
+    } else if action == "cancel" && pending {
+        gateway::cancel(app, uid, &v).await?;
+        v = fetch(app, uid, id).await?;
+    }
+    if action == "cancel" && v["status"] != "paid" {
         let order = id.to_string();
         db::run(&app.db, move |c| cancel(c, uid, &order)).await?;
         v = fetch(app, uid, id).await?;
@@ -414,23 +487,36 @@ pub async fn process(app: &App, uid: i64, id: &str, action: &str) -> Result<Valu
         _ => "link",
     };
     if v["status"] == "pending"
-        && !v["operation_id"].is_null()
+        && presentation == "telegram_invoice"
+        && v["terms_source"] == "mini_app"
+        && action == "start"
+        && s(&v["payment_url"]).is_empty()
+    {
+        invoice::issue(app, uid, id, None).await?;
+        v = fetch(app, uid, id).await?;
+    }
+    if v["status"] == "pending"
         && (matches!(action, "start" | "check")
             || (action == "recover" && !v["provider_payment_id"].is_null()))
         && presentation == "link"
         && (kind != "crypto" || v["provider_payment_id"].is_null())
     {
+        settlement::validate(&v)?;
         gateway::update(app, uid, &v).await?;
         v = fetch(app, uid, id).await?;
     }
     let kid = n(&v["vpn_key_id"]);
     let mut access = Value::Null;
-    if v["status"] == "paid" && kid > 0 && !v["operation_id"].is_null() {
+    if v["status"] == "paid"
+        && kid > 0
+        && v["terms_version"] == 1
+        && v["origin_extension_id"].is_null()
+    {
         let key = db::run(&app.db, move |c| api::owned(c, uid, kid)).await?;
         if v["purpose"] == "key_renewal" && v["fulfillment_status"] == "pending" {
             lifecycle::provision(app, &key).await?;
             let order = id.to_owned();
-            db::run(&app.db,move|c|{c.execute("UPDATE payments SET fulfillment_status='completed',fulfilled_at=CURRENT_TIMESTAMP WHERE order_id=?",[order])?;Ok(())}).await?;
+            db::run(&app.db,move|c|{let tx=c.transaction()?;settlement::record(&tx,&order,"panel_access",json!({"key_id":kid}))?;tx.execute("UPDATE payments SET fulfillment_status='completed',fulfilled_at=CURRENT_TIMESTAMP WHERE order_id=?",[order])?;tx.commit()?;Ok(())}).await?;
             v["fulfillment_status"] = json!("completed");
         }
         drop(guard);
@@ -459,6 +545,8 @@ pub async fn process(app: &App, uid: i64, id: &str, action: &str) -> Result<Valu
     for k in [
         "order_id",
         "operation_id",
+        "tariff_id",
+        "description",
         "purpose",
         "status",
         "fulfillment_status",

@@ -51,10 +51,10 @@ async fn recover_orders(app: &App) -> Result<()> {
     loop {
         let batch=db::run(&app.db,move|c|rows(c,"SELECT p.id,p.user_id,p.order_id FROM payments p
             JOIN users u ON u.id=p.user_id AND u.deletion_pending=0 AND u.is_banned=0 AND u.merged_into_user_id IS NULL
-            JOIN account_operations a ON p.order_id=a.order_id AND a.kind='order.create'
+            JOIN payment_order_terms t ON t.order_id=p.order_id AND t.version=1
             LEFT JOIN payment_provider_orders r ON r.order_id=p.order_id
             WHERE p.id>? AND p.origin_extension_id IS NULL AND p.created_at<datetime('now','-1 minute')
-            AND ((p.status='pending' AND r.provider_payment_id IS NOT NULL AND p.created_at>datetime('now','-24 hours'))
+            AND ((p.status='pending' AND (p.provider_confirmed_at IS NOT NULL OR r.status='succeeded' OR (r.provider_payment_id IS NOT NULL AND p.payment_type NOT IN ('crypto','stars','cards') AND p.created_at>datetime('now','-24 hours'))))
                 OR (p.status='paid' AND p.purpose='key_renewal' AND p.fulfillment_status='pending'))
             ORDER BY p.id LIMIT 20",[cursor])).await?;
         if batch.is_empty() {
