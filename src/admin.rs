@@ -200,6 +200,24 @@ pub async fn handle(
     let id = arg.parse::<i64>().unwrap_or_default();
     let text = s(&message["text"]).trim();
     let back = "admin_panel";
+    if action == "admin_backup" {
+        let message = match backup::send(app, Some(chat)).await {
+            Ok(0) => "✅ Резервная копия отправлена.",
+            Ok(_) => "⚠️ Резервная копия отправлена. Некоторым панелям не удалось передать базу.",
+            Err(_) => {
+                "Не удалось создать или отправить архив. Проверьте свободное место, размер файла и связь с Telegram."
+            }
+        };
+        return Ok(menu(app, message, vec![], "admin_bot_settings"));
+    }
+    if matches!(action, "admin_remove" | "admin_remove_ok") {
+        let confirm = if action == "admin_remove_ok" {
+            Some(*args.get(2).ok_or(Fault("invalid_request"))?)
+        } else {
+            None
+        };
+        return removal::dialog(app, chat, id, confirm, &previous).await;
+    }
     if matches!(action, "admin_inbounds" | "admin_select" | "admin_save") {
         return inbounds(app, chat, &args, &previous).await;
     }
@@ -367,7 +385,7 @@ pub async fn handle(
             "admin_ban"=>{
                 let row=one(&tx,"SELECT telegram_id FROM users WHERE id=?",[id])?;
                 require(!app.cfg.admin_ids.contains(&n(&row["telegram_id"])),"access_denied")?;
-                tx.execute("UPDATE users SET is_banned=1-is_banned WHERE id=?",[id])?;
+                tx.execute("UPDATE users SET is_banned=1-is_banned WHERE id=? AND deletion_pending=0",[id])?;
                 tx.execute("UPDATE account_sessions SET revoked_at=unixepoch() WHERE user_id=?",[id])?;
                 tab="admin_user";
             },
@@ -473,6 +491,9 @@ pub async fn handle(
                 for k in rows(&tx,"SELECT id,custom_name,expires_at FROM vpn_keys WHERE user_id=?",[selected])?{title.push_str(&format!("\n🔑 #{} · {} · {}",k["id"],html(s(&k["custom_name"])),s(&k["expires_at"])));}
                 buttons.push(line(&tr("admin_users.user_view_kb.1"),&format!("admin_pick:{selected}")));
                 buttons.push(line("💰 ±",&format!("admin_credit:{selected}")));
+                if !app.cfg.admin_ids.contains(&n(&u["telegram_id"])) {
+                    buttons.push(line("🗑 Удалить аккаунт",&format!("admin_remove:{selected}")));
+                }
                 buttons.push(line(&tr(if u["is_banned"]==1{"admin_users.user_view_kb.7"}else{"admin_users.user_view_kb.8"}),&format!("admin_ban:{selected}")));
             },
             "admin_marketing"=>{
@@ -489,6 +510,7 @@ pub async fn handle(
             "admin_bot_settings"=>{
                 title=tr("admin_misc.admin_main_menu_kb.5");
                 buttons.push(line("📝 Страницы","admin_pages"));
+                buttons.push(line("📦 Создать резервную копию","admin_backup"));
                 for (i,key) in FLAGS.iter().enumerate(){buttons.push(line(&format!("{} {key}",if setting(&tx,key)?=="1"{"✅"}else{"⬜"}),&format!("admin_flag:{i}")));}
             },
             "admin_pages"=>{

@@ -100,6 +100,40 @@ impl Panel {
         }
         Ok(panel)
     }
+    pub async fn backup(&self, path: &Path) -> Result<&'static str> {
+        use tokio::io::AsyncWriteExt;
+        let mut req = self
+            .client
+            .get(format!("{}/panel/api/server/getDb", self.base))
+            .timeout(std::time::Duration::from_secs(120))
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("Accept", "application/octet-stream");
+        if !self.auth.is_empty() {
+            req = req.bearer_auth(&self.auth)
+        }
+        let mut response = req.send().await?.error_for_status()?;
+        let mut file = tokio::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(path)
+            .await?;
+        let mut header = vec![];
+        let mut total = 0;
+        while let Some(chunk) = response.chunk().await? {
+            total += chunk.len();
+            require(total <= 1024 * 1024 * 1024, ERR)?;
+            header.extend_from_slice(&chunk[..(16 - header.len()).min(chunk.len())]);
+            file.write_all(&chunk).await?;
+        }
+        file.flush().await?;
+        if header == b"SQLite format 3\0" {
+            Ok("db")
+        } else if header.starts_with(b"PGDMP") {
+            Ok("dump")
+        } else {
+            bail!(Fault(ERR))
+        }
+    }
     pub fn endpoint(server: &Value) -> String {
         format!(
             "{}://{}:{}/{}",

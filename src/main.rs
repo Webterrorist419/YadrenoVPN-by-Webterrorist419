@@ -1,6 +1,7 @@
 mod admin;
 mod api;
 mod auth;
+mod backup;
 mod composition;
 mod config;
 mod db;
@@ -13,6 +14,7 @@ mod links;
 mod pages;
 mod panel;
 mod payment;
+mod removal;
 mod subscriptions;
 mod telegram;
 mod ui;

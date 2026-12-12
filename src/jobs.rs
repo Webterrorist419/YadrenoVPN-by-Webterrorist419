@@ -207,6 +207,7 @@ async fn traffic(app: &App) -> Result<()> {
     Ok(())
 }
 pub fn start(app: App) {
+    tokio::spawn(backup::daily(app.clone()));
     for (job, delay) in [
         ("keys", 60),
         ("orders", 90),

@@ -89,7 +89,13 @@ pub async fn current(app: &App, h: &HeaderMap, post: bool) -> Result<Value> {
         return Ok(Value::Null);
     }
     let hash = digest(raw);
-    let u = db::run(&app.db, move |c| session(c, &hash)).await?;
+    let u = db::run(&app.db, move |c| {
+        let current=session(c,&hash)?;
+        if let Some(id)=current["user_id"].as_i64(){
+            c.execute("UPDATE users SET last_activity_at=unixepoch() WHERE id=? AND coalesce(last_activity_at,0)<unixepoch()-60",[id])?;
+        }
+        Ok(current)
+    }).await?;
     if post && !u.is_null() {
         require(
             bool::from(

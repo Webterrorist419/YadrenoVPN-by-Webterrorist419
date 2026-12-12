@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import urlopen
@@ -119,6 +120,38 @@ def run(executable, fixture):
                 assert "http" not in text and "QR" not in text
                 assert any(x.get("url") and x.get("style")=="success" for x in buttons.values())
                 print("Admin inbound selection, trial QR and QR-free replacement passed")
+            update(151,1,"admin_backup")
+            assert outgoing.get(timeout=30)[0] == "sendDocument"
+            assert "отправлена" in outgoing.get(timeout=10)[1]["text"]
+            archives = list(Path(work,"data/backups").glob("backup_*.zip"))
+            assert len(archives) == 1
+            with zipfile.ZipFile(archives[0]) as archive:
+                names = archive.namelist()
+                assert "vpn_bot.db" in names and "rust-config.json" not in names
+                if "QA_XUI_TOKEN_FILE" in os.environ:
+                    assert any(x.endswith("_x-ui.db") for x in names), names
+                restored = Path(work, "restored.db")
+                restored.write_bytes(archive.read("vpn_bot.db"))
+            with sqlite3.connect(restored) as saved:
+                assert saved.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+                assert saved.execute("SELECT count(*) FROM users").fetchone() == (2,)
+            print("Backup snapshot extraction and SQLite integrity passed")
+            with sqlite3.connect(Path(work, "data/vpn_bot.db")) as db:
+                accounts = dict(db.execute("SELECT telegram_id,id FROM users"))
+            target = accounts[2]
+            protected = accounts[1]
+            assert f"admin_remove:{protected}" not in screen(152,1,f"admin_user:{protected}")[1]
+            prompt = screen(153,1,f"admin_remove:{target}")[1]
+            assert any(x.startswith("admin_remove_ok:") for x in prompt)
+            screen(154,1,f"admin_user:{target}")
+            prompt = screen(155,1,f"admin_remove:{target}")[1]
+            confirm = next(x for x in prompt if x.startswith("admin_remove_ok:"))
+            result = screen(156,1,confirm)[0]
+            assert "Аккаунт удалён" in result, result
+            with sqlite3.connect(Path(work, "data/vpn_bot.db")) as db:
+                assert db.execute("SELECT telegram_id FROM users").fetchall() == [(1,)]
+                assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+            print("Admin protection, cancellation and confirmed account removal passed")
         finally:
             process.terminate()
             process.wait(timeout=15)
