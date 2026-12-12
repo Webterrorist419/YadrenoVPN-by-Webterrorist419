@@ -13,7 +13,7 @@ import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 
 incoming = queue.Queue()
@@ -40,11 +40,16 @@ class Telegram(BaseHTTPRequestHandler):
             outgoing.put((method, args))
             result = {"message_id": 8}
         response = json.dumps({"ok": True, "result": result}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(response)))
-        self.end_headers()
-        self.wfile.write(response)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+        except (BrokenPipeError, ConnectionResetError):
+            # A terminated poll must not consume updates intended for the new process.
+            if method == "getUpdates" and result:
+                incoming.put(result[0])
 
 
 def update(i, uid, value):
@@ -214,6 +219,38 @@ def run(executable, fixture):
             target = accounts[2]
             protected = accounts[1]
             assert f"admin_remove:{protected}" not in screen(152,1,f"admin_user:{protected}")[1]
+            assert "admin_monthly:1:1" in screen(220,1,"admin_groups")[1]
+            assert "admin_monthly:1:0" in screen(221,1,"admin_monthly:1:1")[1]
+            if "QA_XUI_TOKEN_FILE" in os.environ:
+                with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                    clients = db.execute("SELECT panel_email,sub_id FROM vpn_keys WHERE user_id=?", (target,)).fetchall()
+                for i, banned in [(222,1),(223,1),(224,0)]:
+                    result, actions = screen(i,1,f"admin_ban:{target}:{banned}")
+                    assert f"admin_ban:{target}:{1-banned}" in actions and "⚠️" not in result, result
+                    for email, sub in clients:
+                        with urlopen(Request("http://127.0.0.1:19245/qa/panel/api/clients/get/"+email,
+                                             headers={"Authorization":"Bearer "+auth})) as response:
+                            obj = json.load(response)["obj"]
+                            client = obj.get("client",obj)
+                            assert client["subId"] == sub and client["enable"] == (not banned)
+                print("Ban, replay and unban verified on all linked panel clients")
+                process.terminate()
+                process.wait(timeout=15)
+                time.sleep(.35)  # Drain the prior long poll before starting a new consumer.
+                with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                    db.execute("UPDATE tariffs SET traffic_limit_gb=2 WHERE id=2")
+                    db.execute("UPDATE vpn_keys SET traffic_used=100 WHERE id=1")
+                    db.execute("UPDATE rust_key_sync SET month=strftime('%Y-%m','now'),reset_stage='pending' WHERE key_id=1")
+                process = subprocess.Popen([str(Path(executable).resolve())],cwd=work)
+                for _ in range(100):
+                    with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                        status = db.execute("""SELECT k.traffic_used,k.traffic_limit,s.reset_stage
+                            FROM vpn_keys k JOIN rust_key_sync s ON k.id=s.key_id WHERE k.id=1""").fetchone()
+                    if status == (0,2147483648,""):
+                        break
+                    time.sleep(.1)
+                assert status == (0,2147483648,""), status
+                print("Pending group quota reset resumed after restart and new panel limit verified")
             prompt = screen(153,1,f"admin_remove:{target}")[1]
             assert any(x.startswith("admin_remove_ok:") for x in prompt)
             screen(154,1,f"admin_user:{target}")

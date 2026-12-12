@@ -67,6 +67,7 @@ fn save(c: &Connection, key: &Value, row: &Value, traffic: &Value, checked: i64)
         traffic_updated_at=CASE WHEN ?4 IS NOT NULL THEN CURRENT_TIMESTAMP ELSE traffic_updated_at END,
         panel_last_activity_at=CASE WHEN ?7>0 THEN max(coalesce(panel_last_activity_at,0),?7) ELSE panel_last_activity_at END
         WHERE id=?8 AND server_id=?9 AND sub_id=?10 AND panel_email=?11 AND coalesce(panel_term_checked_at,0)<=?3 AND coalesce(traffic_limit,0)=?12 AND coalesce(traffic_used,0)=?13
+        AND NOT EXISTS(SELECT 1 FROM rust_key_sync s WHERE s.key_id=vpn_keys.id AND s.reset_stage!='')
         AND NOT EXISTS(SELECT 1 FROM payments p WHERE p.vpn_key_id=vpn_keys.id AND p.purpose='key_renewal' AND p.status='paid' AND p.fulfillment_status='pending')",
         params![expiry,enabled,checked,used,limit,reset,last,kid,n(&key["server_id"]),s(&key["sub_id"]),s(&key["panel_email"]),n(&key["traffic_limit"]),n(&key["traffic_used"])])?;
     if changed == 1

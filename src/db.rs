@@ -240,7 +240,11 @@ pub fn open(path: &Path, lang: &str) -> Result<Connection> {
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS rust_traffic_offsets (
         key_id INTEGER PRIMARY KEY REFERENCES vpn_keys(id) ON DELETE CASCADE,
-        sub_id TEXT NOT NULL, carried INTEGER NOT NULL CHECK(carried>=0))",
+        sub_id TEXT NOT NULL, carried INTEGER NOT NULL CHECK(carried>=0));
+        CREATE TABLE IF NOT EXISTS rust_key_sync(
+            key_id INTEGER PRIMARY KEY REFERENCES vpn_keys(id) ON DELETE CASCADE,
+            access_dirty INTEGER NOT NULL DEFAULT 0, month TEXT DEFAULT '', reset_stage TEXT DEFAULT '',
+            next_try INTEGER NOT NULL DEFAULT 0);",
     )?;
     c.set_prepared_statement_cache_capacity(96);
     Ok(c)

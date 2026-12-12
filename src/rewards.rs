@@ -177,7 +177,7 @@ pub async fn reconcile(app: &App) -> Result<()> {
         let key = db::run(&app.db, move |c| {
             one(
                 c,
-                "SELECT *,unixepoch(expires_at) AS deadline FROM vpn_keys WHERE user_id=? AND id=?",
+                "SELECT k.*,(SELECT is_banned FROM users WHERE id=k.user_id) AS is_banned,(SELECT carried FROM rust_traffic_offsets o WHERE o.key_id=k.id AND o.sub_id=k.sub_id) AS carried,unixepoch(expires_at) AS deadline FROM vpn_keys k WHERE user_id=? AND id=?",
                 [uid, kid],
             )
         })

@@ -281,10 +281,22 @@ impl Panel {
     }
     pub async fn renew(&self, key: &Value) -> Result<()> {
         require(key["first_use_duration_ms"].is_null(), "action_unavailable")?;
+        self.update_access(key, true).await
+    }
+    pub async fn update_access(&self, key: &Value, plan: bool) -> Result<()> {
         let email = s(&key["panel_email"]);
         let record = self.record(email).await?;
         let client = Self::client(&record);
-        require(!client.is_null() && client["subId"] == key["sub_id"], ERR)?;
+        if record.is_null() && key["is_banned"] == 1 && !plan {
+            return Ok(());
+        }
+        require(
+            !client.is_null()
+                && client["subId"] == key["sub_id"]
+                && !s(&client["subId"]).is_empty()
+                && client["email"] == email,
+            ERR,
+        )?;
         let mut payload = json!({});
         for field in [
             "email",
@@ -295,6 +307,9 @@ impl Panel {
             "subId",
             "comment",
             "reset",
+            "resetDay",
+            "resetWeekday",
+            "resetMax",
             "group",
             "password",
             "auth",
@@ -308,12 +323,27 @@ impl Panel {
             }
         }
         payload["id"] = client.get("uuid").unwrap_or(&client["id"]).clone();
-        payload["expiryTime"] = json!(n(&key["deadline"]) * 1000);
+        payload["expiryTime"] = if plan {
+            json!(n(&key["deadline"]) * 1000)
+        } else {
+            client["expiryTime"].clone()
+        };
         let limit = n(&key["traffic_limit"]);
         let cap = limit.saturating_sub(n(&key["carried"]));
-        require(limit == 0 || cap > 0, ERR)?;
-        payload["totalGB"] = json!(if limit > 0 { cap } else { 0 });
-        payload["enable"] = true.into();
+        require(!plan || limit == 0 || cap > 0, ERR)?;
+        payload["totalGB"] = if plan {
+            json!(if limit > 0 { cap } else { 0 })
+        } else {
+            client["totalGB"].clone()
+        };
+        let expiry = payload["expiryTime"].as_i64().ok_or(Fault(ERR))?;
+        let valid = expiry <= 0 || expiry > now() * 1000;
+        let enabled =
+            key["is_banned"] != 1 && valid && (limit == 0 || limit > n(&key["traffic_used"]));
+        if !plan && truth(&client["enable"]) == enabled {
+            return Ok(());
+        }
+        payload["enable"] = json!(enabled);
         let ids = Self::ids(&record)
             .iter()
             .map(i64::to_string)
@@ -330,7 +360,7 @@ impl Panel {
             actual["subId"] == key["sub_id"]
                 && actual["expiryTime"] == payload["expiryTime"]
                 && actual["totalGB"] == payload["totalGB"]
-                && truth(&actual["enable"])
+                && truth(&actual["enable"]) == enabled
                 && Self::ids(&fresh) == Self::ids(&record),
             ERR,
         )

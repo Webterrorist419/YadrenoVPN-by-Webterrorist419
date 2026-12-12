@@ -18,6 +18,7 @@ mod links;
 mod pages;
 mod panel;
 mod payment;
+mod policy;
 mod profile;
 mod publication;
 mod removal;

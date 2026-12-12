@@ -373,7 +373,7 @@ pub fn offers(c: &Connection, uid: i64) -> Result<Vec<Value>> {
 pub fn owned(c: &Connection, uid: i64, kid: i64) -> Result<Value> {
     let v = one(
         c,
-        "SELECT k.*,(SELECT carried FROM rust_traffic_offsets o WHERE o.key_id=k.id AND o.sub_id=k.sub_id) AS carried,s.name AS server_name,s.panel_version,t.name AS tariff_name,t.group_id,t.max_ips,t.traffic_limit_gb,unixepoch(k.expires_at) AS deadline FROM vpn_keys k LEFT JOIN servers s ON s.id=k.server_id LEFT JOIN tariffs t ON t.id=k.tariff_id WHERE k.user_id=? AND k.id=?",
+        "SELECT k.*,(SELECT is_banned FROM users WHERE id=k.user_id) AS is_banned,(SELECT carried FROM rust_traffic_offsets o WHERE o.key_id=k.id AND o.sub_id=k.sub_id) AS carried,s.name AS server_name,s.panel_version,t.name AS tariff_name,t.group_id,t.max_ips,t.traffic_limit_gb,unixepoch(k.expires_at) AS deadline FROM vpn_keys k LEFT JOIN servers s ON s.id=k.server_id LEFT JOIN tariffs t ON t.id=k.tariff_id WHERE k.user_id=? AND k.id=?",
         [uid, kid],
     )?;
     require(!v.is_null(), "subscription_not_found")?;
@@ -443,6 +443,12 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
         [kid],
     )?
     .is_null();
+    let resetting = !one(
+        c,
+        "SELECT 1 FROM rust_key_sync WHERE key_id=? AND reset_stage!=''",
+        [kid],
+    )?
+    .is_null();
     let mut actions = json!({});
     let active = if delayed {
         !matches!(state, "expired" | "disabled")
@@ -461,7 +467,7 @@ pub fn summary(c: &Connection, id: i64, kid: i64) -> Result<Value> {
     ] {
         let reason = if !ok {
             Some("action_unavailable")
-        } else if !pending.is_empty() || rename_pending {
+        } else if !pending.is_empty() || rename_pending || resetting {
             Some("operation_pending")
         } else {
             None

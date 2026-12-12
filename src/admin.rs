@@ -302,6 +302,16 @@ pub async fn handle(
         support(app, chat, id, message).await?;
         return Ok(menu(app, "✅", vec![], back));
     }
+    let retry = if action == "admin_ban" {
+        let enabled = match args.get(2) {
+            Some(&"1") => true,
+            Some(&"0") => false,
+            _ => bail!(Fault("invalid_request")),
+        };
+        policy::change_access(app, id, enabled).await?
+    } else {
+        0
+    };
     let owned = app.clone();
     let cmd = command.to_string();
     let value = text.to_string();
@@ -354,13 +364,8 @@ pub async fn handle(
             "admin_deletetariff"=>{require(one(&tx,"SELECT 1 FROM trial_offers WHERE tariff_id=? LIMIT 1",[id])?.is_null(),"action_unavailable")?;tx.execute("UPDATE tariffs SET is_active=0,is_visible=0,is_deleted=1 WHERE id=? AND system_type IS NULL",[id])?;tab="admin_tariffs";},
             "admin_newuser"=>{let tid=text.parse::<i64>()?;require((1..1i64<<52).contains(&tid),"invalid_request")?;require(one(&tx,"SELECT id FROM users WHERE telegram_id=?",[tid])?.is_null(),"conflict")?;selected=db::user(&tx,&json!({"id":tid}),"")?;tab="admin_user";},
             "admin_search"=>{selected=n(&one(&tx,"SELECT id FROM users WHERE telegram_id=? OR username=? COLLATE NOCASE OR '#'||id=? LIMIT 1",[text,text.trim_start_matches('@'),text])?["id"]);tab="admin_user";},
-            "admin_ban"=>{
-                let row=one(&tx,"SELECT telegram_id FROM users WHERE id=?",[id])?;
-                require(!app.cfg.admin_ids.contains(&n(&row["telegram_id"])),"access_denied")?;
-                tx.execute("UPDATE users SET is_banned=1-is_banned WHERE id=? AND deletion_pending=0",[id])?;
-                tx.execute("UPDATE account_sessions SET revoked_at=unixepoch() WHERE user_id=?",[id])?;
-                tab="admin_user";
-            },
+            "admin_ban"=>{tab="admin_user";},
+            "admin_monthly"=>{tx.execute("UPDATE tariff_groups SET monthly_traffic_reset_enabled=? WHERE id=?",params![numeric(2)==1,id])?;tab="admin_groups";},
             "admin_amount"=>{
                 let delta=money(text)?;
                 let before=n(&one(&tx,"SELECT personal_balance FROM users WHERE id=?",[id])?["personal_balance"]);
@@ -424,7 +429,11 @@ pub async fn handle(
             "admin_groups"=>{
                 parent="admin_payments";
                 title=tr("admin_payments.payments_menu_kb.4");
-                for r in rows(&tx,"SELECT id,name FROM tariff_groups ORDER BY sort_order",[])?{title.push_str(&format!("\n#{} · {}",r["id"],html(&name(&r))));}
+                title.push_str("\nСбрасывать трафик 1-го числа для выбранных групп");
+                for r in rows(&tx,"SELECT id,name,monthly_traffic_reset_enabled FROM tariff_groups ORDER BY sort_order",[])?{
+                    let active=r["monthly_traffic_reset_enabled"]==1;
+                    buttons.push(line(&format!("{} #{} · {}",if active{"✅"}else{"⬜"},r["id"],name(&r)),&format!("admin_monthly:{}:{}",r["id"],if active{0}else{1})));
+                }
                 buttons.push(line("➕ 📂","admin_addgroup"));
             },
             "admin_tariffs"|"admin_trials"|"admin_pick"=>{
@@ -457,13 +466,14 @@ pub async fn handle(
                 let u=one(&tx,"SELECT id,username,telegram_id,personal_balance,is_banned FROM users WHERE id=? AND merged_into_user_id IS NULL",[selected])?;
                 require(!u.is_null(),"not_found")?;
                 title=format!("#{} · {} @{}\n💳 {} {}",u["id"],u["telegram_id"],html(s(&u["username"])),payment::amount(n(&u["personal_balance"]),"RUB"),setting(&tx,"base_currency")?);
+                if retry>0{title.push_str(&format!("\n⚠️ Ожидают синхронизации с 3x-ui — {retry}. Бот повторит запрос."));}
                 for k in rows(&tx,"SELECT id,custom_name,expires_at FROM vpn_keys WHERE user_id=?",[selected])?{title.push_str(&format!("\n🔑 #{} · {} · {}",k["id"],html(s(&k["custom_name"])),s(&k["expires_at"])));}
                 buttons.push(line(&tr("admin_users.user_view_kb.1"),&format!("admin_pick:{selected}")));
                 buttons.push(line("💰 ±",&format!("admin_credit:{selected}")));
                 if !app.cfg.admin_ids.contains(&n(&u["telegram_id"])) {
                     buttons.push(line("🗑 Удалить аккаунт",&format!("admin_remove:{selected}")));
                 }
-                buttons.push(line(&tr(if u["is_banned"]==1{"admin_users.user_view_kb.7"}else{"admin_users.user_view_kb.8"}),&format!("admin_ban:{selected}")));
+                buttons.push(line(&tr(if u["is_banned"]==1{"admin_users.user_view_kb.7"}else{"admin_users.user_view_kb.8"}),&format!("admin_ban:{selected}:{}",if u["is_banned"]==1{0}else{1})));
             },
             "admin_marketing"=>{
                 title=tr("admin_misc.admin_main_menu_kb.4");

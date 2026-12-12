@@ -214,6 +214,7 @@ pub fn start(app: App) {
         ("orders", 90),
         ("rewards", 30),
         ("links", 30),
+        ("policy", 60),
         ("traffic", 240),
         ("cleanup", 3600),
     ] {
@@ -225,6 +226,7 @@ pub fn start(app: App) {
                     "orders" => recover_orders(&state).await,
                     "rewards" => rewards::reconcile(&state).await,
                     "links" => reconcile(&state).await,
+                    "policy" => policy::run(&state).await,
                     "traffic" => traffic(&state).await,
                     _ => db::run(&state.db, cleanup).await,
                 };
