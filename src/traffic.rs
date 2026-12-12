@@ -130,7 +130,7 @@ fn apply_page(c: &mut Connection, sid: i64, checked: i64, items: &[Value]) -> Re
     tx.commit()?;
     Ok(())
 }
-async fn scan(app: &App, srv: Value) -> Result<()> {
+pub async fn scan(app: &App, srv: Value) -> Result<()> {
     let sid = n(&srv["id"]);
     let panel = Panel::connect(app, srv).await?;
     let mut count = 0;

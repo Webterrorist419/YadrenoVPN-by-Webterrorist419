@@ -200,6 +200,9 @@ pub async fn handle(
     let id = arg.parse::<i64>().unwrap_or_default();
     let text = s(&message["text"]).trim();
     let back = "admin_panel";
+    if action == "admin_cfg" {
+        return controls::handle(app, chat, &args, message, &previous).await;
+    }
     if action == "admin_k" {
         return admin_keys::handle(app, chat, &args, message, &previous).await;
     }
@@ -330,7 +333,7 @@ pub async fn handle(
             Ok(i64::try_from(scaled)?)
         };
         match tab{
-            "admin_flag"=>{let flag=FLAGS.get(id as usize).ok_or(Fault("invalid_request"))?;set(&tx,flag,if setting(&tx,flag)?=="1"{"0"}else{"1"})?;tab="admin_bot_settings";},
+            "admin_flag"=>{let flag=FLAGS.get(id as usize).ok_or(Fault("invalid_request"))?;let on=setting(&tx,flag)?!="1";if *flag=="coupon_lapsed_enabled"{coupons::toggle(&tx,on)?;}else{set(&tx,flag,if on{"1"}else{"0"})?;}tab="admin_bot_settings";},
             "admin_newgroup"=>{tx.execute("INSERT INTO tariff_groups(name) VALUES(?)",[text])?;tab="admin_groups";},
             "admin_newtariff"=>{
                 require(fields.len()==7,"invalid_request")?;
@@ -404,6 +407,7 @@ pub async fn handle(
                 let r=one(&tx,"SELECT name,host,port,panel_version,selected_inbound_ids,is_active,max_users FROM servers WHERE id=?",[id])?;
                 title=format!("<b>{}</b> · {}:{}\n3x-ui {} · {}",html(&name(&r)),html(s(&r["host"])),r["port"],html(s(&r["panel_version"])),html(s(&r["selected_inbound_ids"])));
                 title.push_str(&format!("\nЛимит пользователей — {}",r["max_users"]));
+                buttons.push(line("Проверить подключение и версию",&format!("admin_cfg:check:{id}")));
                 buttons.push(vec![btn("Название",&format!("admin_field:srvname:{id}")),btn("Лимит",&format!("admin_field:capacity:{id}"))]);
                 buttons.push(line("⚙️ Подключение к панели",&format!("admin_field:connection:{id}")));
                 buttons.push(line("☑️ Inbound",&format!("admin_inbounds:{id}")));
@@ -500,6 +504,7 @@ pub async fn handle(
             "admin_bot_settings"=>{
                 title=tr("admin_misc.admin_main_menu_kb.5");
                 buttons.push(line("📝 Страницы","admin_pages"));
+                buttons.push(line("⚙️ Устройства, сроки, уведомления и оформление","admin_cfg:list"));
                 buttons.push(line("📦 Создать резервную копию","admin_backup"));
                 for (i,key) in FLAGS.iter().enumerate(){if (5..=17).contains(&i){continue} buttons.push(line(&format!("{} {key}",if setting(&tx,key)?=="1"{"✅"}else{"⬜"}),&format!("admin_flag:{i}")));}
             },

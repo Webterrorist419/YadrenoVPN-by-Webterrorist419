@@ -40,7 +40,12 @@ pub async fn change_access(app: &App, uid: i64, banned: bool) -> Result<i64> {
     Ok(errors)
 }
 async fn apply_access(app: &App, uid: i64, kid: i64) -> Result<()> {
-    let key = db::run(&app.db, move |c| api::owned(c, uid, kid)).await?;
+    let key = db::run(&app.db, move |c| {
+        let mut key = api::owned(c, uid, kid)?;
+        key["hwid"] = json!(setting(c, "device_limit_mode")? == "hwid");
+        Ok(key)
+    })
+    .await?;
     if n(&key["server_id"]) > 0 {
         keys::connect(app, &key)
             .await?

@@ -101,6 +101,19 @@ def run(executable, fixture):
             assert "admin_pages" in settings
             assert "cmd_back_main" in screen(5, 2, "cmd_my_keys")[1]
             print("Telegram getMe, polling, /start, keyboard colors and admin isolation passed")
+            assert "admin_cfg:open:0" in screen(260,1,"admin_cfg:list")[1]
+            screen(261,1,"admin_cfg:open:10")
+            def message(i,uid,text):
+                incoming.put({"update_id":i,"message":{"message_id":i,"from":{"id":uid},"chat":{"id":uid,"type":"private"},"text":text}})
+                return outgoing.get(timeout=10)[1]
+            assert "✅" in message(262,1,json.dumps({"message_text":"Menu","rows":[[{"label":"Keys","command":"/my_keys"}]]}))["text"]
+            update(263,2,"/start")
+            assert outgoing.get(timeout=10)[1]["reply_markup"]["keyboard"][0][0]["text"]=="Keys"
+            assert outgoing.get(timeout=10)[1]["reply_markup"]["inline_keyboard"]
+            assert message(264,2,"Keys")["text"]==screen(265,2,"/mykeys")[0]
+            screen(266,1,"admin_cfg:open:10")
+            assert "✅" in message(267,1,"-")["text"]
+            print("Persistent reply keyboard, aliases and live removal passed")
             assert "admin_filters:0" in screen(200, 1, "admin_users")[1]
             assert "admin_filters:256" in screen(201, 1, "admin_filters:0")[1]
             assert "admin_users:0:64" in screen(202, 1, "admin_filters:64")[1]
@@ -164,6 +177,8 @@ def run(executable, fixture):
                     assert db.execute("SELECT max_users FROM servers WHERE id=1").fetchone()==(11,)
                     assert db.execute("SELECT max_ips FROM tariffs WHERE id=2").fetchone()==(3,)
                 print("Editing capacity, devices and validated panel credentials passed")
+                assert "admin_cfg:sync:1" in screen(268,1,"admin_cfg:check:1")[1]
+                assert "✅" in screen(269,1,"admin_cfg:set:0:hwid")[0]
                 _, ids = screen(6,1,"admin_inbounds:1")
                 assert "⬜" in ids["admin_select:1:1"]["text"]
                 _, selected = screen(7,1,"admin_select:1:1")
@@ -302,7 +317,7 @@ def run(executable, fixture):
                         row=json.load(response).get("obj")
                         return (row.get("client",row) if row else None)
                 p = panel_key()
-                assert p["subId"]==sub and p["totalGB"]==8*1073741824 and max(p.get("limitIp",0),p.get("limitHwid",0))==4
+                assert p["subId"]==sub and p["totalGB"]==8*1073741824 and p.get("limitIp",0)==0 and p.get("limitHwid",0)==4
                 select(244,"extend")
                 confirm(246,typed(245,"2"))
                 assert panel_key()["expiryTime"]==p["expiryTime"]+2*86400000

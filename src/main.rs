@@ -7,6 +7,8 @@ mod backup;
 mod catalog_admin;
 mod composition;
 mod config;
+mod controls;
+mod coupons;
 mod db;
 mod editor;
 mod finance;

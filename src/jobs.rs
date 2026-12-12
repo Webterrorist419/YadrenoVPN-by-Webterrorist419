@@ -228,7 +228,13 @@ pub fn start(app: App) {
                     "rewards" => rewards::reconcile(&state).await,
                     "links" => reconcile(&state).await,
                     "policy" => policy::run(&state).await,
-                    "retire" => lifecycle::cleanup(&state).await,
+                    "retire" => {
+                        async {
+                            lifecycle::cleanup(&state).await?;
+                            coupons::send(&state).await
+                        }
+                        .await
+                    }
                     "traffic" => traffic(&state).await,
                     _ => db::run(&state.db, cleanup).await,
                 };

@@ -382,6 +382,14 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         );
         vars.insert("deleted_keys".into(), s(&ctx["deleted_keys"]).into());
     }
+    vars.insert(
+        "promo_discount".into(),
+        n(&ctx["promo"]["discount_percent"]).to_string(),
+    );
+    vars.insert(
+        "promo_expires_at".into(),
+        html(s(&ctx["promo"]["expires_at"])),
+    );
     let balance_enabled = api::balance_enabled(c)?;
     let base = setting(c, "base_currency")?;
     vars.insert("payment_base_currency".into(), html(&base));

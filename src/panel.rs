@@ -36,7 +36,7 @@ pub fn regular(item: &Value) -> bool {
     !s(&item["protocol"]).eq_ignore_ascii_case("mtproto")
         && !s(&item["remark"]).trim_start().starts_with("--!")
 }
-fn targets(server: &Value, items: &[Value]) -> Result<BTreeSet<i64>> {
+pub fn targets(server: &Value, items: &[Value]) -> Result<BTreeSet<i64>> {
     let mut ids = BTreeSet::new();
     for x in items {
         if truth(&x["enable"]) && regular(x) && selected(server, x)? && n(&x["id"]) > 0 {
@@ -340,10 +340,11 @@ impl Panel {
         let valid = expiry <= 0 || expiry > now() * 1000;
         let enabled =
             key["is_banned"] != 1 && valid && (limit == 0 || limit > n(&key["traffic_used"]));
-        if !plan && truth(&client["enable"]) == enabled {
-            return Ok(());
-        }
-        if plan && let Some(hwid) = key["hwid"].as_bool() {
+        if let Some(hwid) = key["hwid"].as_bool() {
+            require(
+                !hwid || api::version(s(&self.server["panel_version"])) >= [3, 7, 0],
+                ERR,
+            )?;
             let limit = key["max_ips_override"]
                 .as_i64()
                 .unwrap_or(n(&key["max_ips"]));
@@ -351,6 +352,13 @@ impl Panel {
             if api::version(s(&self.server["panel_version"])) >= [3, 7, 0] {
                 payload["limitHwid"] = json!(if hwid { limit } else { 0 });
             }
+        }
+        if !plan
+            && truth(&client["enable"]) == enabled
+            && n(&payload["limitIp"]) == n(&client["limitIp"])
+            && n(&payload["limitHwid"]) == n(&client["limitHwid"])
+        {
+            return Ok(());
         }
         payload["enable"] = json!(enabled);
         let ids = Self::ids(&record)
@@ -370,6 +378,8 @@ impl Panel {
                 && actual["expiryTime"] == payload["expiryTime"]
                 && actual["totalGB"] == payload["totalGB"]
                 && truth(&actual["enable"]) == enabled
+                && n(&actual["limitIp"]) == n(&payload["limitIp"])
+                && n(&actual["limitHwid"]) == n(&payload["limitHwid"])
                 && Self::ids(&fresh) == Self::ids(&record),
             ERR,
         )

@@ -146,6 +146,9 @@ async fn retire(app: &App, uid: i64, kid: i64) -> Result<Value> {
 }
 pub async fn cleanup(app: &App) -> Result<()> {
     db::run(&app.db, expired_events).await?;
+    if db::run(&app.db, coupons::discover).await.is_err() {
+        tracing::warn!("coupon discovery deferred");
+    }
     let mut cursor = 0;
     let mut notices = std::collections::BTreeMap::<i64, Vec<Value>>::new();
     loop {

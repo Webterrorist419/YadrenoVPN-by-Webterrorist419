@@ -259,7 +259,7 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
             "/profile" => "cmd_profile",
             "/admin" => "admin_panel",
             "/buy" => "cmd_buy",
-            "/keys" => "cmd_my_keys",
+            "/keys" | "/mykeys" | "/my_keys" => "cmd_my_keys",
             "/trial" => "cmd_trial",
             "/support" => "cmd_support",
             _ => "input",
@@ -292,6 +292,23 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
     } else {
         n(&message["message_id"])
     };
+    let start = cb.is_null() && command == "cmd_back_main";
+    let keyboard =
+        if cb.is_null() && (start || command == "input") && message["successful_payment"].is_null()
+        {
+            db::run(&app.db, |c| {
+                Ok(controls::keyboard(&setting(c, "telegram_reply_keyboard")?).ok())
+            })
+            .await?
+        } else {
+            None
+        };
+    if command == "input"
+        && let Some(kb) = &keyboard
+        && let Some(action) = kb["labels"][raw.trim()].as_str()
+    {
+        command = action.to_owned();
+    }
     let previous = app
         .dialogs
         .lock()
@@ -332,7 +349,11 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
     }
     let uid = n(&user["id"]);
     let idem = format!("tg-{}", n(&update["update_id"]));
-    if command == "cmd_back_main" && cb.is_null() {
+    if start && let Some(mut keyboard) = keyboard {
+        keyboard["message"]["chat_id"] = json!(chat);
+        let _ = call(app, "sendMessage", keyboard["message"].take()).await;
+    }
+    if start {
         if args.starts_with("bill1-") {
             let _lock = keys::lock(uid).lock().await;
             let payload = args.to_owned();
