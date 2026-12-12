@@ -295,7 +295,7 @@ pub fn order(c: &Connection, uid: i64, id: &str) -> Result<Value> {
     require(!v.is_null(), "order_unavailable")?;
     Ok(v)
 }
-fn fulfill(c: &Connection, uid: i64, id: &str) -> Result<()> {
+pub(crate) fn fulfill(c: &Connection, uid: i64, id: &str) -> Result<()> {
     let v = order(c, uid, id)?;
     if v["status"] == "paid" {
         return Ok(());
@@ -312,7 +312,19 @@ fn fulfill(c: &Connection, uid: i64, id: &str) -> Result<()> {
             let old = api::owned(c, uid, key)?;
             let days = n(&tariff["duration_days"]);
             require(old["first_use_duration_ms"].is_null(), "action_unavailable")?;
-            c.execute("UPDATE vpn_keys SET expires_at=CASE WHEN ?=0 THEN NULL ELSE datetime(MAX(unixepoch(),coalesce(unixepoch(expires_at),0))+?*86400,'unixepoch') END,tariff_id=?,traffic_limit=? WHERE id=? AND user_id=?",params![days,days,n(&tariff["id"]),(tariff["traffic_limit_gb"].as_f64().unwrap_or(0.0)*1073741824.) as i64,key,uid])?;
+            let purchased =
+                (tariff["traffic_limit_gb"].as_f64().unwrap_or(0.0) * 1073741824.) as i64;
+            let base = if n(&old["traffic_limit"]) > 0 {
+                n(&old["traffic_limit"])
+            } else {
+                n(&old["traffic_used"])
+            };
+            let limit = if purchased > 0 {
+                base.checked_add(purchased).context("traffic overflow")?
+            } else {
+                0
+            };
+            c.execute("UPDATE vpn_keys SET expires_at=CASE WHEN ?=0 THEN NULL ELSE datetime(MAX(unixepoch(),coalesce(unixepoch(expires_at),0))+?*86400,'unixepoch') END,tariff_id=?,traffic_limit=?,traffic_limit_override=NULL,max_ips_override=NULL,traffic_notified_pct=100 WHERE id=? AND user_id=?",params![days,days,n(&tariff["id"]),limit,key,uid])?;
             c.execute("INSERT INTO key_operation_log(vpn_key_id,user_id,operation_type,delta_days,source,reference_type,reference_id,expires_before,expires_after) SELECT id,user_id,'renew',?,'payment','order',?,?,expires_at FROM vpn_keys WHERE id=?",params![days,id,old["expires_at"].as_str(),key])?;
             Some(key)
         }
@@ -483,6 +495,18 @@ pub async fn endpoint(
             process(app, uid, &id, "start").await
         }
         (false, ["orders", id]) => process(app, uid, id, "read").await,
+        (true, ["orders", id, "method"]) => {
+            let existing = fetch(app, uid, id).await?;
+            if existing["status"] == "paid" {
+                return process(app, uid, id, "read").await;
+            }
+            require(existing["status"] == "pending", "order_unavailable")?;
+            require(
+                existing["payment_type"] == b["payment_type"],
+                "quote_changed",
+            )?;
+            process(app, uid, id, "start").await
+        }
         (true, ["orders", id, action @ ("cancel" | "check")]) => {
             process(app, uid, id, action).await
         }

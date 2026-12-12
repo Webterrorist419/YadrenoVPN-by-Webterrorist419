@@ -309,11 +309,10 @@ impl Panel {
         }
         payload["id"] = client.get("uuid").unwrap_or(&client["id"]).clone();
         payload["expiryTime"] = json!(n(&key["deadline"]) * 1000);
-        payload["totalGB"] = json!(
-            key["traffic_limit_override"]
-                .as_i64()
-                .unwrap_or(n(&key["traffic_limit"]))
-        );
+        let limit = n(&key["traffic_limit"]);
+        let cap = limit.saturating_sub(n(&key["carried"]));
+        require(limit == 0 || cap > 0, ERR)?;
+        payload["totalGB"] = json!(if limit > 0 { cap } else { 0 });
         payload["enable"] = true.into();
         let ids = Self::ids(&record)
             .iter()
@@ -330,6 +329,7 @@ impl Panel {
         require(
             actual["subId"] == key["sub_id"]
                 && actual["expiryTime"] == payload["expiryTime"]
+                && actual["totalGB"] == payload["totalGB"]
                 && truth(&actual["enable"])
                 && Self::ids(&fresh) == Self::ids(&record),
             ERR,
@@ -407,37 +407,8 @@ impl Panel {
         Ok(json!({"devices":items}))
     }
     pub async fn refresh(&self, app: &App, key: &Value) -> Result<()> {
-        let email = s(&key["panel_email"]);
-        let v = self.record(email).await?;
-        let row = Self::client(&v);
-        require(!v.is_null() && row["subId"] == key["sub_id"], ERR)?;
-        let expiry = integer(&row["expiryTime"]);
-        let enabled = truth(&row["enable"]);
-        let traffic = self
-            .call(
-                "GET",
-                &format!("/panel/api/clients/traffic/{}", encode(email)),
-                Value::Null,
-            )
-            .await
-            .ok();
-        let used = traffic
-            .as_ref()
-            .and_then(|v| Some(v["up"].as_i64()?.saturating_add(v["down"].as_i64()?)));
-        let last = traffic
-            .as_ref()
-            .map(|t| integer(&t["lastOnline"]))
-            .unwrap_or_default();
-        let last = if last > 100_000_000_000 {
-            last / 1000
-        } else {
-            last
-        };
-        let (kid, sub) = (n(&key["id"]), s(&key["sub_id"]).to_string());
-        db::run(&app.db,move|c|{
-            c.execute("UPDATE vpn_keys SET panel_term_expiry_ms=?,panel_term_enabled=?,panel_term_checked_at=unixepoch(),traffic_used=coalesce(?,traffic_used),traffic_updated_at=CASE WHEN ? IS NOT NULL THEN CURRENT_TIMESTAMP ELSE traffic_updated_at END,panel_last_activity_at=CASE WHEN ?>0 THEN max(coalesce(panel_last_activity_at,0),?) ELSE panel_last_activity_at END WHERE id=? AND sub_id=?",params![expiry,enabled,used,used,last,last,kid,sub])?;
-            Ok(())
-        }).await
+        traffic::snapshot(self, app, key).await?;
+        Ok(())
     }
 }
 #[test]

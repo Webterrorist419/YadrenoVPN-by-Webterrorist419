@@ -178,12 +178,21 @@ async fn notify(app: &App, uid: i64, kid: i64) -> Result<()> {
 }
 
 async fn traffic(app: &App) -> Result<()> {
+    traffic::refresh_all(app).await?;
+    let days = db::run(&app.db, |c| {
+        Ok(setting(c, "notification_days")?.parse::<i64>().unwrap_or(3))
+    })
+    .await?;
     let mut cursor = 0;
     loop {
         let batch=db::run(&app.db,move|c|rows(c,"SELECT k.id,k.user_id FROM vpn_keys k JOIN users u ON u.id=k.user_id LEFT JOIN servers s ON s.id=k.server_id
             WHERE k.id>? AND (s.is_active=1 OR k.server_id IS NULL) AND u.is_banned=0 AND u.deletion_pending=0
+            AND u.telegram_id IS NOT NULL AND u.is_bot_blocked=0
+            AND ((unixepoch(k.expires_at) BETWEEN unixepoch()+1 AND unixepoch()+?*86400
+                AND NOT EXISTS(SELECT 1 FROM notification_log x WHERE x.vpn_key_id=k.id AND x.sent_at=date('now')))
+                OR (k.traffic_limit>0 AND k.traffic_used>=k.traffic_limit*0.9 AND k.traffic_notified_pct>0))
             AND NOT EXISTS(SELECT 1 FROM panel_identity_renames r WHERE r.key_id=k.id AND r.state!='done')
-            ORDER BY k.id LIMIT 64",[cursor])).await?;
+            ORDER BY k.id LIMIT 64",[cursor,days])).await?;
         if batch.is_empty() {
             break;
         }
@@ -193,14 +202,6 @@ async fn traffic(app: &App) -> Result<()> {
             let Ok(_lock) = keys::lock(uid).try_lock() else {
                 continue;
             };
-            let Ok(k) = db::run(&app.db, move |c| api::owned(c, uid, kid)).await else {
-                continue;
-            };
-            if n(&k["server_id"]) > 0
-                && let Ok(panel) = keys::connect(app, &k).await
-            {
-                let _ = panel.refresh(app, &k).await;
-            }
             let _ = notify(app, uid, kid).await;
         }
     }

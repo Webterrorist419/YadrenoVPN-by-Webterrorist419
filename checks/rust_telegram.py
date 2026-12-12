@@ -120,6 +120,31 @@ def run(executable, fixture):
                 assert "http" not in text and "QR" not in text
                 assert any(x.get("url") and x.get("style")=="success" for x in buttons.values())
                 print("Admin inbound selection, trial QR and QR-free replacement passed")
+                with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                    db.execute("UPDATE settings SET value='1' WHERE key='stars_enabled'")
+                assert "tariff:0:2" in screen(16, 2, "cmd_buy")[1]
+                assert "pay:0:2:stars" in screen(17, 2, "tariff:0:2")[1]
+                update(18, 2, "pay:0:2:stars")
+                method, invoice = outgoing.get(timeout=10)
+                assert method == "sendInvoice" and invoice["currency"] == "XTR", method
+                price = invoice["prices"][0]["amount"]
+                receipt = {"invoice_payload": invoice["payload"], "currency": "XTR", "total_amount": price}
+                for i, amount in [(19, price+1), (20,price)]:
+                    incoming.put({"update_id": i, "pre_checkout_query": dict(receipt, **{
+                        "from": {"id": 2}, "id": str(i), "total_amount": amount})})
+                    method, answer = outgoing.get(timeout=10)
+                    assert method == "answerPreCheckoutQuery" and answer["ok"] == (amount==price)
+                for i in [21,22]:
+                    incoming.put({"update_id": i, "message": {
+                        "message_id": i, "chat": {"id": 2, "type": "private"},
+                        "from": {"id": 2, "username": "qa_user"}, "successful_payment": dict(
+                            receipt, telegram_payment_charge_id="local-stars-receipt")}})
+                    assert outgoing.get(timeout=15)[0] == "sendPhoto"
+                with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                    assert db.execute("SELECT count(*) FROM vpn_keys").fetchone() == (2,)
+                    assert db.execute("SELECT status FROM payments WHERE order_id=?", (invoice["payload"],)).fetchone() == ("paid",)
+                    assert db.execute("SELECT provider_id,provider_payment_id,status FROM payment_provider_orders WHERE order_id=?", (invoice["payload"],)).fetchone() == ("telegram","local-stars-receipt","succeeded")
+                print("Stars invoice, invalid amount rejection and duplicate confirmation passed")
             assert "admin_providers" in screen(146,1,"admin_payments")[1]
             assert "admin_provider:stripe" in screen(147,1,"admin_providers")[1]
             assert "admin_provider_edit:stripe:0" in screen(148,1,"admin_provider:stripe")[1]

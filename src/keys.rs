@@ -195,6 +195,20 @@ pub async fn mutate(
         ),
         "invalid_request",
     )?;
+    if action == "replace" {
+        let retry = idem.clone();
+        let key=db::run(&app.db,move|c|{
+            if !one(c,"SELECT id FROM account_operations WHERE kind='key.replace' AND user_id=? AND idempotency_key=?",params![uid,retry])?.is_null(){return Ok(Value::Null)}
+            api::owned(c,uid,kid)
+        }).await?;
+        if n(&key["server_id"]) > 0
+            && (n(&key["traffic_limit"]) > 0 || n(&key["first_use_duration_ms"]) > 0)
+        {
+            let panel = connect(app, &key).await?;
+            let fresh = traffic::snapshot(&panel, app, &key).await?;
+            require(fresh || n(&key["traffic_limit"]) == 0, "panel_unavailable")?;
+        }
+    }
     let act = action.to_owned();
     let sid = n(&b["server_id"]);
     let kind = format!("key.{act}");
@@ -278,7 +292,11 @@ pub async fn mutate(
                 .await?;
             let new = request.clone();
             db::run(&app.db,move|c|{
-                require(c.execute("UPDATE vpn_keys SET server_id=?,panel_email=?,sub_id=?,panel_term_expiry_ms=?,panel_term_enabled=1,panel_term_checked_at=unixepoch() WHERE id=? AND user_id=? AND sub_id IS ?",params![sid,s(&new["email"]),s(&new["sub"]),n(&client["expiryTime"]),kid,uid,new["old_sub"].as_str()])?==1,"idempotency_conflict")
+                let tx=c.transaction()?;
+                require(tx.execute("UPDATE vpn_keys SET server_id=?,panel_email=?,sub_id=?,panel_term_expiry_ms=?,panel_term_enabled=1,panel_term_checked_at=unixepoch() WHERE id=? AND user_id=? AND sub_id IS ?",params![sid,s(&new["email"]),s(&new["sub"]),n(&client["expiryTime"]),kid,uid,new["old_sub"].as_str()])?==1,"idempotency_conflict")?;
+                tx.execute("INSERT OR REPLACE INTO rust_traffic_offsets(key_id,sub_id,carried) SELECT id,sub_id,coalesce(traffic_used,0) FROM vpn_keys WHERE id=?",[kid])?;
+                tx.commit()?;
+                Ok(())
             }).await?;
         }
         if n(&request["old_server"]) > 0 {

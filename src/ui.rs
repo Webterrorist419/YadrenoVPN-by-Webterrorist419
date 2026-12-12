@@ -13,6 +13,10 @@ pub struct Ui {
     index: Bytes,
     frame: Bytes,
     frame_path: String,
+    preview: Bytes,
+    base: String,
+    pub platform: String,
+    pub etag: String,
     worker: Bytes,
     manifest: Value,
     package: Bytes,
@@ -54,7 +58,13 @@ impl Ui {
         let mut archive = ZipArchive::new(Cursor::new(BASE))?;
         let info: Value = serde_json::from_reader(archive.by_name("distribution.json")?)?;
         let platform = digest(BASE);
-        let build = &digest(format!("{platform}{instance}"))[..32];
+        let published = publication::read(path, &instance, &key.verifying_key())?;
+        let default_build = digest(format!("{platform}{instance}"));
+        let build = published
+            .as_ref()
+            .map(|v| v.build.as_str())
+            .unwrap_or(&default_build[..32])
+            .to_owned();
         let base = format!("/ui/versions/{build}/");
         let system = format!("/ui/platform/{platform}/");
         let mut files = json!({});
@@ -68,11 +78,14 @@ impl Ui {
             if let Ok(raw) = std::str::from_utf8(&data) {
                 data = raw
                     .replace("__YADRENO_PLATFORM_V1__", &platform)
-                    .replace("__YADRENO_BASE_BUILD_V1__", build)
+                    .replace("__YADRENO_BASE_BUILD_V1__", &build)
                     .replace("__YADRENO_BASE_INSTANCE_V1__", &instance)
                     .into_bytes();
             }
             if let Some(name) = k.strip_prefix("application/") {
+                if published.is_some() {
+                    continue;
+                }
                 files[name] = json!({"size":data.len(),"sha256":digest(&data)});
                 pack.start_file(name, SimpleFileOptions::default())?;
                 pack.write_all(&data)?;
@@ -85,17 +98,32 @@ impl Ui {
                 }
             }
         }
-        let manifest = json!({"format_version":3,"product":"yadreno-vpn","product_version":info["product_version"],
+        let (signed, package) = if let Some(v) = published {
+            assets.extend(v.assets);
+            (v.signed, v.package)
+        } else {
+            let manifest = json!({"format_version":3,"product":"yadreno-vpn","product_version":info["product_version"],
             "base_build_id":info["base_build_id"],"build_id":build,"instance_id":instance,"core_api":info["core_api"],
             "environment_contract":1,"customization_version":"base","key_id":digest(key.verifying_key().to_bytes()),
-            "content_hash":digest(serde_json::to_vec(&files)?),"files":files,"requirements":info["requirements"]});
-        let signature = STANDARD.encode(key.sign(&serde_json::to_vec(&manifest)?).to_bytes());
-        let signed = json!({"manifest":manifest,"signature":signature});
-        pack.start_file("manifest.json", SimpleFileOptions::default())?;
-        pack.write_all(&serde_json::to_vec(&signed)?)?;
-        let package = Bytes::from(pack.finish()?.into_inner());
-        let mut app: Value = serde_json::from_slice(&assets[&format!("{base}application.json")])?;
-        let titles: Value = serde_json::from_slice(&assets[&format!("{base}page-titles.json")])?;
+            "content_hash":digest(publication::canonical(&files)),"files":files,"requirements":info["requirements"]});
+            let signature =
+                STANDARD.encode(key.sign(&publication::canonical(&manifest)).to_bytes());
+            let signed = json!({"manifest":manifest,"signature":signature});
+            pack.start_file("manifest.json", SimpleFileOptions::default())?;
+            pack.write_all(&serde_json::to_vec(&signed)?)?;
+            let package = Bytes::from(pack.finish()?.into_inner());
+            (signed, package)
+        };
+        let mut app: Value = serde_json::from_slice(
+            assets
+                .get(&format!("{base}application.json"))
+                .context("missing application descriptor")?,
+        )?;
+        let titles: Value = assets
+            .get(&format!("{base}page-titles.json"))
+            .map(|data| serde_json::from_slice(data))
+            .transpose()?
+            .unwrap_or_default();
         for p in app["pages"].as_array_mut().context("invalid pages")? {
             if let Some(t) = titles["languages"][language][s(&p["id"])].as_str() {
                 p["title"] = json!(t);
@@ -109,7 +137,7 @@ impl Ui {
             .collect();
         let frame_path = format!("{base}frame.html");
         let frame_url = format!("{frame_path}?platform={platform}");
-        let mut descriptor = json!({"entry":format!("{base}{}",s(&app["entry"])),"styles":styles,"pages":app["pages"],"language":language,"build_version":build,"version":"base","instance_id":instance,"asset_base":base,"platform_version":platform,"frame_url":frame_url});
+        let mut descriptor = json!({"entry":format!("{base}{}",s(&app["entry"])),"styles":styles,"pages":app["pages"],"language":language,"build_version":build,"version":signed["manifest"]["customization_version"],"instance_id":instance,"asset_base":base,"platform_version":platform,"frame_url":frame_url});
         let html = |name: &str, d: &Value| {
             Bytes::from(
                 templates[name]
@@ -136,6 +164,8 @@ impl Ui {
         let index = html("index.html", &descriptor);
         descriptor["mode"] = json!("live");
         let frame = html("frame.html", &descriptor);
+        descriptor["mode"] = json!("preview");
+        let preview = html("frame.html", &descriptor);
         let paths = |prefix: &str| {
             json!(
                 assets
@@ -168,18 +198,36 @@ impl Ui {
             index,
             frame,
             frame_path,
+            base,
+            preview,
+            platform,
+            etag: format!("\"{}\"", digest(publication::canonical(&signed))),
             worker,
             manifest: signed,
             package,
         })
     }
     pub fn serve(&self, path: &str) -> Option<Response> {
-        let response = if path == "/" || path == self.frame_path {
-            let (scripts, scope, content) = if path == self.frame_path {
+        let relative = path.strip_prefix(&self.base);
+        let preview = relative == Some("preview.html");
+        let order = path
+            .strip_prefix("/orders/")
+            .is_some_and(|v| !v.is_empty() && !v.contains('/'));
+        let response = if path == "/"
+            || order
+            || relative == Some("index.html")
+            || path == self.frame_path
+            || preview
+        {
+            let (scripts, scope, content) = if path == self.frame_path || preview {
                 (
                     "",
                     "'none'; frame-src 'none'; worker-src 'none'; sandbox allow-scripts allow-forms",
-                    self.frame.clone(),
+                    if preview {
+                        self.preview.clone()
+                    } else {
+                        self.frame.clone()
+                    },
                 )
             } else {
                 (
@@ -217,7 +265,11 @@ impl Ui {
         {
             ([("content-type", "application/zip")], self.package.clone()).into_response()
         } else {
-            let data = self.assets.get(path)?;
+            let data = if let Some(name) = path.strip_prefix("/ui/assets/") {
+                self.assets.get(&format!("{}assets/{name}", self.base))?
+            } else {
+                self.assets.get(path)?
+            };
             (
                 [
                     (

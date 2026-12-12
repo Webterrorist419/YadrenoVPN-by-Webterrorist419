@@ -15,10 +15,13 @@ mod links;
 mod pages;
 mod panel;
 mod payment;
+mod profile;
+mod publication;
 mod removal;
 mod rewards;
 mod subscriptions;
 mod telegram;
+mod traffic;
 mod ui;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use axum::{
@@ -115,6 +118,7 @@ pub struct Runtime {
     admin: Value,
     dialogs: telegram::Dialogs,
     cfg: config::Config,
+    profile: profile::Cache,
     db: db::Pool,
     ui: Option<ui::Ui>,
     lang: String,
@@ -202,6 +206,7 @@ async fn main() -> Result<()> {
         seed: db::seed(&lang, false)?,
         admin: db::seed("ru", true)?,
         dialogs: Default::default(),
+        profile: profile::Profile::load(&cfg),
         cfg,
         db: Arc::new(tokio::sync::Mutex::new(conn)),
         lang,
@@ -224,6 +229,9 @@ async fn main() -> Result<()> {
             .map_err(|_| anyhow!("Telegram getMe failed"))?;
         tokio::spawn(telegram::listen(app.clone()));
         jobs::start(app.clone());
+        if enabled {
+            tokio::spawn(profile::poll(app.clone()));
+        }
     }
     tracing::info!(port, enabled, "ready");
     axum::serve(listener, router)

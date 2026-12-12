@@ -32,6 +32,27 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
         return Ok(Json(json!({"ready":true})).into_response());
     }
     let ui = app.ui.as_ref().ok_or(Fault("route_not_found"))?;
+    if !post && path.starts_with("/ui/bot-avatar/") {
+        return profile::serve(app, path, h);
+    }
+    if !post && path == "/api/v1/openapi.json" {
+        return Ok((
+            [("content-type", "application/json")],
+            include_str!("account-api.json"),
+        )
+            .into_response());
+    }
+    if !post && path == "/api/v1/ui/manifest" {
+        let mut res = if header(h, "if-none-match") == ui.etag {
+            StatusCode::NOT_MODIFIED.into_response()
+        } else {
+            ui.serve(path).ok_or(Fault("route_not_found"))?
+        };
+        res.headers_mut().insert("etag", ui.etag.parse()?);
+        res.headers_mut()
+            .insert("x-ui-platform", ui.platform.parse()?);
+        return Ok(res);
+    }
     if !post && let Some(r) = ui.serve(path) {
         return Ok(r);
     }
@@ -162,7 +183,7 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
                     let choice=s(&b["preset"]);
                     require(matches!(choice,"clear"|"friendly"|"signal"),"invalid_request")?;
                     set(c,"web_ui_preset",choice)?;
-                    ui_settings(c)
+                    ui_settings(c,&state)
                 },
                 ["promotions",action]=>promo(c,id,action,s(&b["code"])),
                 ["referrals","attribute"]=>{
@@ -183,7 +204,7 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
                 let promo=!one(c,"SELECT id FROM promo_codes WHERE is_active=1 AND (expires_at IS NULL OR datetime(expires_at)>CURRENT_TIMESTAMP) AND (activation_limit IS NULL OR usage_count<activation_limit) LIMIT 1",[])?.is_null();
                 json!({"api_version":1,"auth":auth::settings(c,&state.cfg)?,"modules":[],"features":{"subscriptions":true,"trial":trial,"promotions":promo,"referrals":setting(c,"referral_enabled")?=="1","balance":balance_enabled(c)?,"subscription_import":true,"support_chat":false}})
             },
-            ["ui","settings"]=>ui_settings(c)?,
+            ["ui","settings"]=>ui_settings(c,&state)?,
             ["admin","ui","preview"]=>bail!(Fault("access_denied")),
             ["auth","settings"]=>auth::settings(c,&state.cfg)?,
             ["auth","session"]=>json!({"account_id":id,"telegram_id":u["telegram_id"],"source":u["source"],"expires_at":u["expires_at"]}),
@@ -258,7 +279,8 @@ fn clean(text: &str) -> String {
     }
     out
 }
-fn ui_settings(c: &Connection) -> Result<Value> {
+fn ui_settings(c: &Connection, app: &App) -> Result<Value> {
+    let p = app.profile.read().map_err(|_| Fault("internal_error"))?;
     let sync = setting(c, "web_ui_sync_interval_seconds")?
         .parse::<u64>()
         .ok()
@@ -266,7 +288,7 @@ fn ui_settings(c: &Connection) -> Result<Value> {
         .unwrap_or(300);
     let preset = setting(c, "web_ui_preset")?;
     Ok(
-        json!({"title":"WTPN","logo":null,"language":setting(c,"installation_language")?,"preset":if matches!(preset.as_str(),"signal"|"friendly"){&preset}else{"clear"},"theme":if setting(c,"web_ui_theme")?=="dark"{"dark"}else{"light"},"sync_interval_seconds":sync}),
+        json!({"title":p.name,"logo":p.logo,"language":setting(c,"installation_language")?,"preset":if matches!(preset.as_str(),"signal"|"friendly"){&preset}else{"clear"},"theme":if setting(c,"web_ui_theme")?=="dark"{"dark"}else{"light"},"sync_interval_seconds":sync}),
     )
 }
 pub fn balance_enabled(c: &Connection) -> Result<bool> {
@@ -351,7 +373,7 @@ pub fn offers(c: &Connection, uid: i64) -> Result<Vec<Value>> {
 pub fn owned(c: &Connection, uid: i64, kid: i64) -> Result<Value> {
     let v = one(
         c,
-        "SELECT k.*,s.name AS server_name,s.panel_version,t.name AS tariff_name,t.group_id,t.max_ips,t.traffic_limit_gb,unixepoch(k.expires_at) AS deadline FROM vpn_keys k LEFT JOIN servers s ON s.id=k.server_id LEFT JOIN tariffs t ON t.id=k.tariff_id WHERE k.user_id=? AND k.id=?",
+        "SELECT k.*,(SELECT carried FROM rust_traffic_offsets o WHERE o.key_id=k.id AND o.sub_id=k.sub_id) AS carried,s.name AS server_name,s.panel_version,t.name AS tariff_name,t.group_id,t.max_ips,t.traffic_limit_gb,unixepoch(k.expires_at) AS deadline FROM vpn_keys k LEFT JOIN servers s ON s.id=k.server_id LEFT JOIN tariffs t ON t.id=k.tariff_id WHERE k.user_id=? AND k.id=?",
         [uid, kid],
     )?;
     require(!v.is_null(), "subscription_not_found")?;

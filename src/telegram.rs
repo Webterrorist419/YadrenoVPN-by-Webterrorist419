@@ -337,6 +337,7 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
     if !message["successful_payment"].is_null() {
         let data = message["successful_payment"].clone();
         let order = s(&data["invoice_payload"]).to_string();
+        let _guard = keys::lock(uid).lock().await;
         db::run(&app.db, move |c| invoice_check(c, chat, &data, true)).await?;
         command = format!("order:{order}");
     }
@@ -373,7 +374,24 @@ fn invoice_check(c: &mut Connection, chat: i64, p: &Value, paid: bool) -> Result
             !s(&p["telegram_payment_charge_id"]).is_empty(),
             "order_unavailable",
         )?;
-        payment::confirmed(c, uid, id)?;
+        let charge = s(&p["telegram_payment_charge_id"]);
+        let tx = c.transaction()?;
+        let other = one(
+            &tx,
+            "SELECT order_id FROM payment_provider_orders WHERE provider_id='telegram' AND provider_payment_id=? AND order_id<>?",
+            params![charge, id],
+        )?;
+        require(
+            other.is_null()
+                && (v["provider_payment_id"].is_null() || v["provider_payment_id"] == charge),
+            "order_unavailable",
+        )?;
+        if v["provider_payment_id"].is_null() {
+            require(v["status"] == "pending", "order_unavailable")?;
+            tx.execute("INSERT INTO payment_provider_orders(order_id,provider_id,payment_type,provider_payment_id,charge_amount,charge_currency,purpose) SELECT order_id,'telegram',payment_type,?,charge_amount,charge_currency,purpose FROM payments WHERE order_id=?",params![charge,id])?;
+        }
+        payment::fulfill(&tx, uid, id)?;
+        tx.commit()?;
     } else {
         require(v["status"] == "pending", "order_unavailable")?;
     }

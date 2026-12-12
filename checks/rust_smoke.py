@@ -78,6 +78,7 @@ def exercise(base, database):
             db.execute("""INSERT INTO servers(name,host,port,web_base_path,login,password,protocol,api_token,panel_version,selected_inbound_ids)
                        VALUES('Local','127.0.0.1',19245,'/qa/','','','http',?,'3.12.0','[1]')""", (auth,))
             db.execute("INSERT INTO server_groups VALUES(1,1)")
+            db.execute("UPDATE tariffs SET traffic_limit_gb=1 WHERE id=2")
     assert a.call("trial-offers")["offers"][0]["eligible"]
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         results = list(pool.map(lambda _: a.call("trials/1/activate", {}, idem="user-1-activation"), range(8)))
@@ -101,6 +102,19 @@ def exercise(base, database):
         assert replace == a.call("subscriptions/1/replace", {"server_id": 1}, idem="replace")
         assert old["url"] != a.call("subscriptions/1/access")["url"]
         print("3x-ui creation, signed client handoff, replacement and replay passed")
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE settings SET value='1' WHERE key='referral_enabled'")
+            db.execute("UPDATE settings SET value='balance' WHERE key='referral_reward_type'")
+            db.execute("UPDATE users SET personal_balance=500 WHERE id=(SELECT user_id FROM vpn_keys WHERE id=1)")
+        quote = a.call("quotes", {"purpose":"key_renewal", "key_id":1, "payment_type":"balance", "tariff_id":2}, idem="quote-renew")
+        body = {"quote_id":quote["quote_id"]}
+        order = a.call("orders",body,idem="renew-key")
+        assert order["fulfillment_status"] == "completed" and order["status"] == "paid"
+        assert a.call("orders",body,idem="renew-key")["order_id"] == order["order_id"]
+        assert a.call("subscriptions/1")["traffic"]["limit_bytes"] == 2147483648
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT personal_balance FROM users JOIN vpn_keys ON vpn_keys.user_id=users.id WHERE vpn_keys.id=1").fetchone() == (400,)
+        print("Balance renewal, cumulative quota and duplicate order passed")
         current = a.call("subscriptions/1/access")["url"]
         assert a.call("subscription-imports", {"url": current})["key_ids"] == [1]
         assert b.call("subscription-imports", {"url": current}, expected=409)["code"] == "subscription_owned"

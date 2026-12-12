@@ -237,6 +237,11 @@ pub fn open(path: &Path, lang: &str) -> Result<Connection> {
         tx.commit()?;
     }
     c.execute_batch("PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;PRAGMA cache_size=-8192;PRAGMA temp_store=MEMORY")?;
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS rust_traffic_offsets (
+        key_id INTEGER PRIMARY KEY REFERENCES vpn_keys(id) ON DELETE CASCADE,
+        sub_id TEXT NOT NULL, carried INTEGER NOT NULL CHECK(carried>=0))",
+    )?;
     c.set_prepared_statement_cache_capacity(96);
     Ok(c)
 }
