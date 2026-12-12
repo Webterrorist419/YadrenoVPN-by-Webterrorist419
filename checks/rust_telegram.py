@@ -120,6 +120,13 @@ def run(executable, fixture):
                 assert "http" not in text and "QR" not in text
                 assert any(x.get("url") and x.get("style")=="success" for x in buttons.values())
                 print("Admin inbound selection, trial QR and QR-free replacement passed")
+            assert "admin_providers" in screen(146,1,"admin_payments")[1]
+            assert "admin_provider:stripe" in screen(147,1,"admin_providers")[1]
+            assert "admin_provider_edit:stripe:0" in screen(148,1,"admin_provider:stripe")[1]
+            screen(149,1,"admin_provider_toggle:stripe")
+            with sqlite3.connect(Path(work, "data/vpn_bot.db")) as db:
+                assert db.execute("SELECT value FROM settings WHERE key='stripe_enabled'").fetchone() == ("0",)
+            assert "admin_refs_mode" in screen(150,1,"admin_refs")[1]
             update(151,1,"admin_backup")
             assert outgoing.get(timeout=30)[0] == "sendDocument"
             assert "отправлена" in outgoing.get(timeout=10)[1]["text"]

@@ -114,6 +114,14 @@ async fn create(app: &App, v: &Value, k: &Value) -> Result<(String, String)> {
         s(&k["yadreno_admin_application_id"])
     ));
     let pair = match method {
+        "crypto" => {
+            let item = crypto_item(s(&k["crypto_item_url"]))?;
+            let cents = crypto_cents(v)?;
+            (
+                order.into(),
+                format!("https://t.me/Ya_SellerBot?start=item-{item}---{order}-{cents}"),
+            )
+        }
         "yookassa_qr" => {
             let money = json!({"value":raw,"currency":cur});
             let body = json!({"amount":money,"capture":true,"description":desc,"confirmation":{"type":"redirect","return_url":back},"metadata":{"order_id":order},"receipt":{"customer":{"email":format!("user_{order}@t.me")},"items":[{"description":desc,"quantity":"1.00","amount":money,"vat_code":1,"payment_mode":"full_prepayment","payment_subject":"service"}]}});
@@ -405,6 +413,183 @@ pub async fn update(app: &App, uid: i64, v: &Value) -> Result<()> {
     }
     Ok(())
 }
+fn crypto_item(raw: &str) -> Result<String> {
+    let parsed = url::Url::parse(raw)?;
+    let param = parsed
+        .query_pairs()
+        .find(|(name, _)| name == "start")
+        .ok_or(Fault(ERR))?
+        .1;
+    let item = param
+        .strip_prefix("item-")
+        .and_then(|p| p.split('-').next())
+        .ok_or(Fault(ERR))?;
+    require(
+        !item.is_empty()
+            && item.len() <= 48
+            && item.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        ERR,
+    )?;
+    Ok(item.to_owned())
+}
+fn crypto_cents(v: &Value) -> Result<i64> {
+    use rust_decimal::prelude::ToPrimitive;
+    let value = currency(&v["charge_amount"])
+        .and_then(|v| v.checked_mul(100.into()))
+        .ok_or(Fault(ERR))?;
+    require(
+        value.fract().is_zero() && v["charge_currency"] == "USDT" && value > Decimal::ZERO,
+        ERR,
+    )?;
+    Ok(value.to_i64().ok_or(Fault(ERR))?)
+}
+fn signature(raw: &str, secret: &str) -> Result<String> {
+    use hmac::{Hmac, Mac};
+    require(!secret.is_empty(), ERR)?;
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes())?;
+    mac.update(raw.as_bytes());
+    let bytes = mac.finalize().into_bytes();
+    let mut num = bytes[..11]
+        .iter()
+        .fold(0u128, |x, y| x * 256 + u128::from(*y));
+    let mut digits = vec![];
+    loop {
+        digits.push(
+            b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"[(num % 62) as usize]
+                as char,
+        );
+        num /= 62;
+        if num == 0 {
+            break;
+        }
+    }
+    Ok(digits.into_iter().rev().collect())
+}
+pub fn crypto_confirm(c: &mut Connection, uid: i64, raw: &str) -> Result<String> {
+    use subtle::ConstantTimeEq;
+    let (data, sig) = raw.rsplit_once('-').ok_or(Fault(ERR))?;
+    let expected = signature(data, &setting(c, "crypto_secret_key")?)?;
+    require(bool::from(expected.as_bytes().ct_eq(sig.as_bytes())), ERR)?;
+    let parts = data.split('-').collect::<Vec<_>>();
+    require(
+        parts.len() >= 6
+            && parts[0] == "bill1"
+            && parts[2] == crypto_item(&setting(c, "crypto_item_url")?)?,
+        ERR,
+    )?;
+    let id = parts[1];
+    let v = payment::order(c, uid, id)?;
+    require(
+        v["payment_type"] == "crypto"
+            && v["provider_payment_id"] == id
+            && parts[5].parse::<i64>().unwrap_or_default() >= crypto_cents(&v)?,
+        ERR,
+    )?;
+    payment::confirmed(c, uid, id)?;
+    Ok(id.to_string())
+}
+
+#[test]
+fn payment_contracts() {
+    let pairs = [
+        (
+            "yookassa_qr",
+            json!({"id":"id","metadata":{"order_id":"ord"},"status":"succeeded","paid":true,"amount":{"value":"25.00","currency":"RUB"}}),
+        ),
+        (
+            "cryptobot",
+            json!({"invoice_id":"id","payload":"ord","status":"paid","currency_type":"fiat","amount":"25","fiat":"RUB"}),
+        ),
+        (
+            "platega",
+            json!({"transactionId":"id","payload":"ord","status":"CONFIRMED","paymentDetails":{"amount":25,"currency":"rub"}}),
+        ),
+        (
+            "wata",
+            json!({"items":[{"orderId":"ord","amount":25,"currency":"RUB","status":"Paid"}]}),
+        ),
+        (
+            "cardlink",
+            json!({"bill_id":"id","order_id":"ord","status":"SUCCESS","amount":"25","currency_in":"RUB"}),
+        ),
+        (
+            "paytabs",
+            json!({"tran_ref":"id","cart_id":"ord","payment_result":{"response_status":"A"},"tran_type":"sale","cart_amount":25,"cart_currency":"RUB"}),
+        ),
+        (
+            "myfatoorah",
+            json!({"Invoice":{"Id":"id","Status":"PAID","ExternalIdentifier":"ord"},"Amount":{"ValueInBaseCurrency":25,"BaseCurrency":"RUB"},"Transactions":[{"Status":"SUCCESS","Id":"t","PaymentId":"p"}]}),
+        ),
+        (
+            "paypal",
+            json!({"id":"id","intent":"CAPTURE","status":"COMPLETED","purchase_units":[{"reference_id":"ord","custom_id":"ord","payments":{"captures":[{"status":"COMPLETED","amount":{"currency_code":"RUB","value":25}}]}}]}),
+        ),
+        (
+            "nowpayments",
+            json!({"invoice_id":"id","order_id":"ord","payment_status":"finished","price_currency":"RUB","price_amount":25,"actually_paid":10,"pay_amount":10}),
+        ),
+    ];
+    for (kind, response) in pairs {
+        let order = json!({"payment_type":kind,"provider_payment_id":"id","order_id":"ord","charge_amount":"25.00","charge_currency":"RUB"});
+        assert!(verified(&order, &response), "{kind}");
+        for (field, different) in [
+            ("order_id", "other"),
+            ("charge_amount", "25.01"),
+            ("charge_currency", "USD"),
+        ] {
+            let mut bad = order.clone();
+            bad[field] = json!(different);
+            assert!(!verified(&bad, &response), "{kind} {field}");
+        }
+        assert!(!verified(&order, &Value::Null));
+    }
+}
+
+#[test]
+fn signed_crypto_payment() -> Result<()> {
+    let mut c = db::open(Path::new(":memory:"), "ru")?;
+    let uid = db::user(&c, &json!({"id":98}), "")?;
+    for (key, value) in [
+        ("crypto_item_url", "https://t.me/Ya_SellerBot?start=item-X"),
+        ("crypto_secret_key", "test"),
+        ("crypto_enabled", "1"),
+        ("referral_enabled", "1"),
+        ("referral_reward_type", "balance"),
+    ] {
+        set(&c, key, value)?;
+    }
+    let quote = payment::quote(
+        &c,
+        uid,
+        json!({"purpose":"balance_topup","nominal_amount_minor":9500,"payment_type":"crypto"}),
+        "telegram",
+    )?;
+    let id = payment::create(
+        &mut c,
+        uid,
+        s(&quote["quote_id"]),
+        "telegram",
+        "crypto-test",
+    )?;
+    c.execute("INSERT INTO payment_provider_orders(order_id,provider_id,payment_type,provider_payment_id) VALUES(?1,'crypto','crypto',?1)",[&id])?;
+    let cents = crypto_cents(&payment::order(&c, uid, &id)?)?;
+    let callback = |value| -> Result<String> {
+        let raw = format!("bill1-{id}-X-1-_-{value}");
+        Ok(format!("{raw}-{}", signature(&raw, "test")?))
+    };
+    let raw = callback(cents)?;
+    assert!(crypto_confirm(&mut c, uid, &format!("{raw}a")).is_err());
+    assert!(crypto_confirm(&mut c, uid, &callback(cents - 1)?).is_err());
+    assert!(crypto_confirm(&mut c, uid + 1, &raw).is_err());
+    assert_eq!(crypto_confirm(&mut c, uid, &raw)?, id);
+    assert_eq!(crypto_confirm(&mut c, uid, &raw)?, id);
+    assert_eq!(
+        one(&c, "SELECT personal_balance FROM users WHERE id=?", [uid])?["personal_balance"],
+        9500
+    );
+    Ok(())
+}
+
 #[test]
 fn verify_paid_amount() {
     let v = json!({"payment_type":"stripe","provider_payment_id":"p","order_id":"q","charge_amount":"25.00","charge_currency":"USD"});

@@ -319,6 +319,21 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
     }
     let uid = n(&user["id"]);
     let idem = format!("tg-{}", n(&update["update_id"]));
+    if command == "cmd_back_main" && cb.is_null() {
+        if args.starts_with("bill1-") {
+            let _lock = keys::lock(uid).lock().await;
+            let payload = args.to_owned();
+            let order =
+                db::run(&app.db, move |c| gateway::crypto_confirm(c, uid, &payload)).await?;
+            command = format!("order:{order}");
+        } else if let Some(id) = args.strip_prefix("payment_") {
+            require(
+                !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric()),
+                "invalid_request",
+            )?;
+            command = format!("order:{id}");
+        }
+    }
     if !message["successful_payment"].is_null() {
         let data = message["successful_payment"].clone();
         let order = s(&data["invoice_payload"]).to_string();

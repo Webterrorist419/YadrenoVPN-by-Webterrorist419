@@ -83,7 +83,7 @@ pub fn trial(c: &mut Connection, uid: i64, oid: i64, idem: &str, source: &str) -
         let pid = tx.last_insert_rowid();
         let order = order_id(pid);
         tx.execute(
-            "UPDATE payments SET order_id=? WHERE id=?",
+            "UPDATE payments SET order_id=?,created_at=CURRENT_TIMESTAMP WHERE id=?",
             params![order, pid],
         )?;
         tx.execute("INSERT INTO trial_activations(user_id,offer_id,tariff_id,group_id,vpn_key_id,payment_id) VALUES(?,?,?,?,?,?)",[uid,oid,tid,n(&t["group_id"]),kid,pid])?;

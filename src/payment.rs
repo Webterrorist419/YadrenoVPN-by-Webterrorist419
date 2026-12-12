@@ -2,35 +2,37 @@ use crate::*;
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use std::str::FromStr;
 const UNAVAILABLE: &str = "payment_method_unavailable";
+pub const PROVIDERS: &[(&str, &str)] = &[
+    ("stars", ""),
+    ("cards", "cards_provider_token cards_currency"),
+    ("crypto", "crypto_item_url crypto_secret_key"),
+    ("yookassa_qr", "yookassa_shop_id yookassa_secret_key"),
+    ("cryptobot", "cryptobot_api_token"),
+    ("wata", "wata_jwt_token"),
+    ("platega", "platega_merchant_id platega_secret"),
+    ("stripe", "stripe_secret_key"),
+    (
+        "paypal",
+        "paypal_client_id paypal_client_secret paypal_environment",
+    ),
+    ("cardlink", "cardlink_shop_id cardlink_api_token"),
+    (
+        "paytabs",
+        "paytabs_profile_id paytabs_region paytabs_server_key",
+    ),
+    (
+        "myfatoorah",
+        "myfatoorah_api_token myfatoorah_currency myfatoorah_region",
+    ),
+    (
+        "nowpayments",
+        "nowpayments_api_key nowpayments_email nowpayments_password",
+    ),
+    ("demo", ""),
+];
 pub fn methods(c: &Connection, site: bool, topup: bool) -> Result<Vec<Value>> {
     let mut list = vec![];
-    for (id, fields) in [
-        ("stars", ""),
-        ("cards", "cards_provider_token"),
-        ("yookassa_qr", "yookassa_shop_id yookassa_secret_key"),
-        ("cryptobot", "cryptobot_api_token"),
-        ("wata", "wata_jwt_token"),
-        ("platega", "platega_merchant_id platega_secret"),
-        ("stripe", "stripe_secret_key"),
-        (
-            "paypal",
-            "paypal_client_id paypal_client_secret paypal_environment",
-        ),
-        ("cardlink", "cardlink_shop_id cardlink_api_token"),
-        (
-            "paytabs",
-            "paytabs_profile_id paytabs_region paytabs_server_key",
-        ),
-        (
-            "myfatoorah",
-            "myfatoorah_api_token myfatoorah_currency myfatoorah_region",
-        ),
-        (
-            "nowpayments",
-            "nowpayments_api_key nowpayments_email nowpayments_password",
-        ),
-        ("demo", ""),
-    ] {
+    for &(id, fields) in PROVIDERS {
         let telegram = matches!(id, "stars" | "cards");
         if (site && telegram) || (id == "demo" && topup) {
             continue;
@@ -176,6 +178,7 @@ fn price(c: &Connection, uid: i64, body: &Value, source: &str) -> Result<Value> 
         "balance" | "demo" | "cryptobot" => base.clone(),
         "cards" => setting(c, "cards_currency")?,
         "stars" => "XTR".into(),
+        "crypto" => "USDT".into(),
         "stripe" | "paypal" | "paytabs" | "nowpayments" => "USD".into(),
         "myfatoorah" => setting(c, "myfatoorah_currency")?,
         _ => "RUB".into(),
@@ -261,7 +264,7 @@ pub fn create(
     let pid = tx.last_insert_rowid();
     let order = keys::order_id(pid);
     tx.execute(
-        "UPDATE payments SET order_id=? WHERE id=?",
+        "UPDATE payments SET order_id=?,created_at=CURRENT_TIMESTAMP WHERE id=?",
         params![order, pid],
     )?;
     tx.execute(
@@ -336,6 +339,7 @@ fn fulfill(c: &Connection, uid: i64, id: &str) -> Result<()> {
             [uid, pid],
         )?;
     }
+    rewards::apply(c, &v)?;
     let needs_panel =
         v["purpose"] == "key_renewal" && n(&api::owned(c, uid, kid.unwrap())?["server_id"]) > 0;
     c.execute("UPDATE payments SET status='paid',paid_at=CURRENT_TIMESTAMP,provider_confirmed_at=CURRENT_TIMESTAMP,fulfilled_at=CASE WHEN ? THEN NULL ELSE CURRENT_TIMESTAMP END,fulfillment_status=?,vpn_key_id=? WHERE order_id=?",params![needs_panel,if needs_panel{"pending"}else{"completed"},kid,id])?;
@@ -402,6 +406,7 @@ pub async fn process(app: &App, uid: i64, id: &str, action: &str) -> Result<Valu
         && (matches!(action, "start" | "check")
             || (action == "recover" && !v["provider_payment_id"].is_null()))
         && presentation == "link"
+        && (kind != "crypto" || v["provider_payment_id"].is_null())
     {
         gateway::update(app, uid, &v).await?;
         v = fetch(app, uid, id).await?;
@@ -438,7 +443,7 @@ pub async fn process(app: &App, uid: i64, id: &str, action: &str) -> Result<Valu
         }
         access = summary["access_status"].clone();
     }
-    let mut out = json!({"provider_confirmed":!v["provider_confirmed_at"].is_null(),"can_check":v["status"]=="pending"&&presentation=="link","subscription_id":v["vpn_key_id"],"access_status":access,"presentation":presentation});
+    let mut out = json!({"provider_confirmed":!v["provider_confirmed_at"].is_null(),"can_check":v["status"]=="pending"&&presentation=="link"&&kind!="crypto","subscription_id":v["vpn_key_id"],"access_status":access,"presentation":presentation});
     for k in [
         "order_id",
         "operation_id",

@@ -200,6 +200,12 @@ pub async fn handle(
     let id = arg.parse::<i64>().unwrap_or_default();
     let text = s(&message["text"]).trim();
     let back = "admin_panel";
+    if action.starts_with("admin_provider")
+        || action.starts_with("admin_refs")
+        || matches!(action, "admin_rate_edit" | "admin_rate_save")
+    {
+        return finance::handle(app, chat, &args, message, &previous).await;
+    }
     if action == "admin_backup" {
         let message = match backup::send(app, Some(chat)).await {
             Ok(0) => "✅ Резервная копия отправлена.",
@@ -442,12 +448,14 @@ pub async fn handle(
             },
             "admin_payments"=>{
                 title=tr("admin_misc.admin_main_menu_kb.2");
+                buttons.push(line("💳 Платёжные системы","admin_providers"));
                 for (idx,item) in [(4,"admin_groups"),(5,"admin_tariffs"),(6,"admin_rates"),(7,"admin_trials")]{buttons.push(line(&tr(&format!("admin_payments.payments_menu_kb.{idx}")),item));}
                 buttons.push(line("⚙️","admin_bot_settings"));
             },
             "admin_rates"=>{
                 parent="admin_payments";
                 title=setting(&tx,"base_currency")?;
+                buttons.push(line("✏️ Изменить курс","admin_rate_edit"));
                 for r in rows(&tx,"SELECT * FROM currency_rates",[])?{title.push_str(&format!("\n{} → {} · {}",s(&r["base_currency"]),s(&r["target_currency"]),s(&r["units_per_base"])));}
             },
             "admin_groups"=>{
@@ -498,6 +506,7 @@ pub async fn handle(
             },
             "admin_marketing"=>{
                 title=tr("admin_misc.admin_main_menu_kb.4");
+                buttons.push(line("👥 Реферальная программа","admin_refs"));
                 for (index,cmd) in [(1,"admin_broadcast"),(2,"admin_bot_settings"),(3,"admin_codes:promo"),(4,"admin_codes:coupon")]{buttons.push(line(&tr(&format!("admin_misc.marketing_menu_kb.{index}")),cmd));}
             },
             "admin_codes"=>{
@@ -511,7 +520,7 @@ pub async fn handle(
                 title=tr("admin_misc.admin_main_menu_kb.5");
                 buttons.push(line("📝 Страницы","admin_pages"));
                 buttons.push(line("📦 Создать резервную копию","admin_backup"));
-                for (i,key) in FLAGS.iter().enumerate(){buttons.push(line(&format!("{} {key}",if setting(&tx,key)?=="1"{"✅"}else{"⬜"}),&format!("admin_flag:{i}")));}
+                for (i,key) in FLAGS.iter().enumerate(){if (5..=17).contains(&i){continue} buttons.push(line(&format!("{} {key}",if setting(&tx,key)?=="1"{"✅"}else{"⬜"}),&format!("admin_flag:{i}")));}
             },
             "admin_pages"=>{
                 title="📝 Страницы".into();parent="admin_bot_settings";
