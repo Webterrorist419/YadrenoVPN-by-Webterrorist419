@@ -563,7 +563,7 @@ async fn checkout(app: &App, uid: i64, chat: i64, id: &str, action: &str) -> Res
     ]);
     Ok(page(&format!("WTPN · <code>{}</code>", html(id)), kb))
 }
-async fn delivery(app: &App, uid: i64, kid: i64, replaced: bool) -> Result<Value> {
+pub async fn delivery(app: &App, uid: i64, kid: i64, replaced: bool) -> Result<Value> {
     let access = keys::read(app, uid, kid, "access").await?;
     let mut v = render(app, uid, "key_delivery", json!({"kid":kid,"access":access})).await?;
     v["reply_markup"]["inline_keyboard"].as_array_mut().context("keyboard")?.insert(0,json!([{"text":app.seed["page.key_details.button.btn_key_show_subscription"],"url":access["url"],"style":"success"}]));

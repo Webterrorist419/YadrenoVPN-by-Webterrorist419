@@ -343,6 +343,15 @@ impl Panel {
         if !plan && truth(&client["enable"]) == enabled {
             return Ok(());
         }
+        if plan && let Some(hwid) = key["hwid"].as_bool() {
+            let limit = key["max_ips_override"]
+                .as_i64()
+                .unwrap_or(n(&key["max_ips"]));
+            payload["limitIp"] = json!(if hwid { 0 } else { limit });
+            if api::version(s(&self.server["panel_version"])) >= [3, 7, 0] {
+                payload["limitHwid"] = json!(if hwid { limit } else { 0 });
+            }
+        }
         payload["enable"] = json!(enabled);
         let ids = Self::ids(&record)
             .iter()
@@ -377,7 +386,7 @@ impl Panel {
             Value::Null,
         )
         .await?;
-        Ok(())
+        require(self.record(email).await?.is_null(), ERR)
     }
     pub async fn subscription(&self, sub: &str) -> Result<String> {
         require(

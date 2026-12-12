@@ -200,6 +200,9 @@ pub async fn handle(
     let id = arg.parse::<i64>().unwrap_or_default();
     let text = s(&message["text"]).trim();
     let back = "admin_panel";
+    if action == "admin_k" {
+        return admin_keys::handle(app, chat, &args, message, &previous).await;
+    }
     if matches!(action, "admin_page" | "admin_pages" | "admin_ed") {
         return editor::handle(app, chat, command, message, &previous).await;
     }
@@ -355,7 +358,7 @@ pub async fn handle(
             "admin_tariffprice"=>{let price=money(text)?;require(price>=0,"invalid_request")?;tx.execute("UPDATE tariffs SET price_minor=?,sale_currency=NULL,sale_price_minor=NULL WHERE id=? AND system_type IS NULL",[price,id])?;tab="admin_tariff";},
             "admin_deletetariff"=>{require(one(&tx,"SELECT 1 FROM trial_offers WHERE tariff_id=? LIMIT 1",[id])?.is_null(),"action_unavailable")?;tx.execute("UPDATE tariffs SET is_active=0,is_visible=0,is_deleted=1 WHERE id=? AND system_type IS NULL",[id])?;tab="admin_tariffs";},
             "admin_newuser"=>{let tid=text.parse::<i64>()?;require((1..1i64<<52).contains(&tid),"invalid_request")?;require(one(&tx,"SELECT id FROM users WHERE telegram_id=?",[tid])?.is_null(),"conflict")?;selected=db::user(&tx,&json!({"id":tid}),"")?;tab="admin_user";},
-            "admin_search"=>{selected=n(&one(&tx,"SELECT id FROM users WHERE telegram_id=? OR username=? COLLATE NOCASE OR '#'||id=? LIMIT 1",[text,text.trim_start_matches('@'),text])?["id"]);tab="admin_user";},
+            "admin_search"=>{selected=n(&one(&tx,"SELECT id FROM users WHERE merged_into_user_id IS NULL AND (telegram_id=?1 OR username=?2 COLLATE NOCASE OR '#'||id=?1 OR account_name=?1 COLLATE NOCASE OR EXISTS(SELECT 1 FROM vpn_keys k WHERE k.user_id=users.id AND (k.panel_email=?1 OR k.sub_id=?1 OR k.custom_name=?1 COLLATE NOCASE))) LIMIT 1",[text,text.trim_start_matches('@')])?["id"]);tab="admin_user";},
             "admin_ban"=>{tab="admin_user";},
             "admin_monthly"=>{tx.execute("UPDATE tariff_groups SET monthly_traffic_reset_enabled=? WHERE id=?",params![numeric(2)==1,id])?;tab="admin_groups";},
             "admin_amount"=>{
@@ -465,11 +468,16 @@ pub async fn handle(
             },
             "admin_user"=>{
                 parent="admin_users";
-                let u=one(&tx,"SELECT id,username,telegram_id,personal_balance,is_banned FROM users WHERE id=? AND merged_into_user_id IS NULL",[selected])?;
+                let u=one(&tx,"SELECT id,username,telegram_id,personal_balance,is_banned,is_bot_blocked,referral_coefficient FROM users WHERE id=? AND merged_into_user_id IS NULL",[selected])?;
                 require(!u.is_null(),"not_found")?;
                 title=format!("#{} · {} @{}\n💳 {} {}",u["id"],u["telegram_id"],html(s(&u["username"])),payment::amount(n(&u["personal_balance"]),"RUB"),setting(&tx,"base_currency")?);
                 if retry>0{title.push_str(&format!("\n⚠️ Ожидают синхронизации с 3x-ui — {retry}. Бот повторит запрос."));}
-                for k in rows(&tx,"SELECT id,custom_name,expires_at FROM vpn_keys WHERE user_id=?",[selected])?{title.push_str(&format!("\n🔑 #{} · {} · {}",k["id"],html(s(&k["custom_name"])),s(&k["expires_at"])));}
+                if u["is_bot_blocked"]==1{title.push_str("\n⛔ Пользователь заблокировал бота");}
+                for k in rows(&tx,"SELECT id,custom_name,expires_at FROM vpn_keys WHERE user_id=? ORDER BY id DESC",[selected])?{
+                    buttons.push(line(&format!("🔑 #{} · {} · {}",k["id"],s(&k["custom_name"]),k["expires_at"].as_str().unwrap_or("∞")),&format!("admin_k:card:{selected}:{}",k["id"])));
+                }
+                buttons.push(line("➕ Выдать индивидуальную подписку",&format!("admin_k:issue:{selected}:0")));
+                buttons.push(line(&format!("Реферальный коэффициент ×{}",u["referral_coefficient"]),&format!("admin_k:coefficient:{selected}:0")));
                 buttons.push(line(&tr("admin_users.user_view_kb.1"),&format!("admin_pick:{selected}")));
                 buttons.push(line("💰 ±",&format!("admin_credit:{selected}")));
                 if !app.cfg.admin_ids.contains(&n(&u["telegram_id"])) {

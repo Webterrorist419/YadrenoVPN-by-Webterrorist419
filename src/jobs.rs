@@ -217,6 +217,7 @@ pub fn start(app: App) {
         ("policy", 60),
         ("traffic", 240),
         ("cleanup", 3600),
+        ("retire", 3600),
     ] {
         let state = app.clone();
         tokio::spawn(async move {
@@ -227,6 +228,7 @@ pub fn start(app: App) {
                     "rewards" => rewards::reconcile(&state).await,
                     "links" => reconcile(&state).await,
                     "policy" => policy::run(&state).await,
+                    "retire" => lifecycle::cleanup(&state).await,
                     "traffic" => traffic(&state).await,
                     _ => db::run(&state.db, cleanup).await,
                 };

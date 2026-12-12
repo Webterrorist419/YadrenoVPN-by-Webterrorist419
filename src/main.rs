@@ -1,4 +1,5 @@
 mod admin;
+mod admin_keys;
 mod api;
 mod audience;
 mod auth;
@@ -15,6 +16,7 @@ mod imports;
 mod instance;
 mod jobs;
 mod keys;
+mod lifecycle;
 mod links;
 mod pages;
 mod panel;

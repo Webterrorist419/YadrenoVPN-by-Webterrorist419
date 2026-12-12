@@ -347,6 +347,14 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         [view],
     )?;
     require(!raw.is_null(), "action_unavailable")?;
+    if view == "expired_keys_deleted" {
+        vars.insert("retention_days".into(), ctx["retention_days"].to_string());
+        vars.insert(
+            "deleted_key_count".into(),
+            ctx["deleted_key_count"].to_string(),
+        );
+        vars.insert("deleted_keys".into(), s(&ctx["deleted_keys"]).into());
+    }
     let text = expand(s(&raw["text"]), &vars);
     let buttons = editor::buttons(&raw);
     let mut keyboard = BTreeMap::<(i64, usize), Vec<Value>>::new();

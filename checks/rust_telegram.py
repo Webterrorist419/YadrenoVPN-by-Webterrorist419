@@ -265,6 +265,54 @@ def run(executable, fixture):
                     time.sleep(.1)
                 assert status == (0,2147483648,""), status
                 print("Pending group quota reset resumed after restart and new panel limit verified")
+                def typed(i, content):
+                    incoming.put({"update_id":i, "message":{"message_id":i,"from":{"id":1},"chat":{"id":1,"type":"private"},"text":content}})
+                    return outgoing.get(timeout=12)[1]
+                def confirm(i, view):
+                    button = next(b["callback_data"] for row in view["reply_markup"]["inline_keyboard"] for b in row if b.get("callback_data","").startswith("admin_k:confirm:"))
+                    assert "применены" in screen(i,1,button)[0]
+                def select(i, op):
+                    return screen(i,1,f"admin_k:{op}:{target}:1")
+                assert f"admin_k:show:{target}:1" in select(240,"card")[1]
+                select(241,"custom")
+                confirm(243,typed(242,"8 10 4"))
+                with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                    email,sub = db.execute("SELECT panel_email,sub_id FROM vpn_keys WHERE id=1").fetchone()
+                def panel_key():
+                    with urlopen(Request("http://127.0.0.1:19245/qa/panel/api/clients/get/"+email,
+                                         headers={"Authorization":"Bearer "+auth})) as response:
+                        row=json.load(response).get("obj")
+                        return (row.get("client",row) if row else None)
+                p = panel_key()
+                assert p["subId"]==sub and p["totalGB"]==8*1073741824 and max(p.get("limitIp",0),p.get("limitHwid",0))==4
+                select(244,"extend")
+                confirm(246,typed(245,"2"))
+                assert panel_key()["expiryTime"]==p["expiryTime"]+2*86400000
+                # Retire only a disposable QA client, and keep the original subscription for renewal.
+                process.terminate()
+                process.wait(timeout=15)
+                time.sleep(.35)
+                with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                    db.execute("UPDATE vpn_keys SET expires_at=datetime('now','-2 days') WHERE id=1")
+                    db.execute("UPDATE settings SET value='1' WHERE key='expired_key_panel_cleanup_delay_days'")
+                old = panel_key()
+                old.update(expiryTime=int(time.time()-172800)*1000, enable=False)
+                if old.get("uuid"): old["id"]=old["uuid"]
+                allowed = "id email security limitIp limitHwid tgId subId comment reset resetDay resetWeekday resetMax group password auth flow secret adTag reverse expiryTime totalGB enable".split()
+                old = {k:v for k,v in old.items() if k in allowed}
+                with urlopen(Request("http://127.0.0.1:19245/qa/panel/api/clients/update/"+email+"?inboundIds=1",
+                          json.dumps(old).encode(), {"Authorization":"Bearer "+auth, "Content-Type":"application/json"})) as response:
+                    result = json.load(response)
+                    assert result["success"],result.get("msg")
+                process = subprocess.Popen([str(Path(executable).resolve())],cwd=work)
+                for _ in range(60):
+                    if panel_key() is None: break
+                    time.sleep(.1)
+                assert panel_key() is None
+                select(247,"extend")
+                confirm(249,typed(248,"5"))
+                assert panel_key()["subId"]==sub and panel_key()["enable"]
+                print("Admin plan, devices, extension, panel retirement and reactivation with unchanged URL passed")
             prompt = screen(153,1,f"admin_remove:{target}")[1]
             assert any(x.startswith("admin_remove_ok:") for x in prompt)
             screen(154,1,f"admin_user:{target}")

@@ -73,7 +73,7 @@ fn schedule(c: &mut Connection, date: &str) -> Result<()> {
         JOIN users u ON u.id=k.user_id AND u.deletion_pending=0
         WHERE g.monthly_traffic_reset_enabled=1 AND k.first_use_duration_ms IS NULL
             AND (k.expires_at IS NULL OR datetime(k.expires_at)>CURRENT_TIMESTAMP)
-        ON CONFLICT(key_id) DO UPDATE SET month=excluded.month,reset_stage='pending',next_try=0 WHERE rust_key_sync.month<>excluded.month",[month])?;
+        ON CONFLICT(key_id) DO UPDATE SET month=excluded.month,reset_stage='pending',next_try=0 WHERE rust_key_sync.month<>excluded.month AND rust_key_sync.reset_stage=''",[month])?;
     set(&tx, "rust_monthly_scheduled", month)?;
     tx.commit()?;
     Ok(())
@@ -179,7 +179,11 @@ pub async fn run(app: &App) -> Result<()> {
         let _guard = keys::lock(uid).lock().await;
         let state = s(&task["reset_stage"]);
         if task["access_dirty"] == 1 && apply_access(app, uid, kid).await.is_err()
-            || !state.is_empty() && monthly(app, uid, kid, state).await.is_err()
+            || if state.starts_with("admin-") {
+                admin_keys::apply(app, uid, kid).await.is_err()
+            } else {
+                !state.is_empty() && monthly(app, uid, kid, state).await.is_err()
+            }
         {
             tracing::warn!(kid, "panel access or quota synchronization deferred");
             db::run(&app.db, move |c| {

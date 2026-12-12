@@ -428,7 +428,7 @@ pub async fn process(app: &App, uid: i64, id: &str, action: &str) -> Result<Valu
     if v["status"] == "paid" && kid > 0 && !v["operation_id"].is_null() {
         let key = db::run(&app.db, move |c| api::owned(c, uid, kid)).await?;
         if v["purpose"] == "key_renewal" && v["fulfillment_status"] == "pending" {
-            keys::connect(app, &key).await?.renew(&key).await?;
+            lifecycle::provision(app, &key).await?;
             let order = id.to_owned();
             db::run(&app.db,move|c|{c.execute("UPDATE payments SET fulfillment_status='completed',fulfilled_at=CURRENT_TIMESTAMP WHERE order_id=?",[order])?;Ok(())}).await?;
             v["fulfillment_status"] = json!("completed");

@@ -184,10 +184,8 @@ pub async fn reconcile(app: &App) -> Result<()> {
         .await?;
         let done = if key.is_null() || n(&key["server_id"]) == 0 || n(&key["deadline"]) <= now() {
             true
-        } else if let Ok(p) = keys::connect(app, &key).await {
-            p.renew(&key).await.is_ok()
         } else {
-            false
+            lifecycle::provision(app, &key).await.is_ok()
         };
         db::run(&app.db,move|c|{
             c.execute("UPDATE payment_effects SET status=CASE WHEN ? THEN 'completed' ELSE 'failed' END,attempts=attempts+1,
