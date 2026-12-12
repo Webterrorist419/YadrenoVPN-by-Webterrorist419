@@ -187,6 +187,9 @@ pub async fn handle(
     if matches!(action, "admin_ticket" | "admin_reply" | "admin_answer") {
         return support::admin(app, chat, &args, message, &previous).await;
     }
+    if action == "admin_reset" {
+        return customize::handle(app, chat, &args, message, &previous).await;
+    }
     if action == "admin_modules" {
         return module_jobs::dashboard(app, &args).await;
     }

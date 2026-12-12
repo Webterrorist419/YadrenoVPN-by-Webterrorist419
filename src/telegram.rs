@@ -258,6 +258,8 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
             "/id" => "cmd_show_id",
             "/profile" => "cmd_profile",
             "/admin" => "admin_panel",
+            "/custom_reset" => "admin_reset",
+            "/cancel" => "cmd_back_main",
             "/buy" => "cmd_buy",
             "/keys" | "/mykeys" | "/my_keys" => "cmd_my_keys",
             "/trial" => "cmd_trial",

@@ -376,6 +376,24 @@ def run(executable, fixture):
                 assert db.execute("SELECT telegram_id FROM users").fetchall() == [(1,)]
                 assert db.execute("PRAGMA foreign_key_check").fetchall() == []
             print("Admin protection, cancellation and confirmed account removal passed")
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                db.execute("UPDATE pages SET text_custom='custom QA' WHERE page_key='main'")
+                before=db.execute("SELECT id,telegram_id FROM users").fetchall()
+            def prompt_reset(i):
+                verify=next(k for k in screen(i,1,"/custom_reset")[1] if k.startswith("admin_reset:verify:"))
+                assert "СБРОСИТЬ КАСТОМЫ" in screen(i+1,1,verify)[0]
+            prompt_reset(290)
+            message(292,1,"no")
+            assert "custom QA" in screen(293,1,"/start")[0]
+            prompt_reset(294)
+            assert "✅" in message(296,1,"СБРОСИТЬ КАСТОМЫ")["text"]
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                assert db.execute("SELECT id,telegram_id FROM users").fetchall()==before
+                assert not db.execute("SELECT text_custom FROM pages WHERE page_key='main'").fetchone()[0]
+            with sqlite3.connect(next(Path(work,"data").glob("custom-reset-*/vpn_bot.db"))) as db:
+                assert db.execute("SELECT text_custom FROM pages WHERE page_key='main'").fetchone()==("custom QA",)
+            assert "cmd_my_keys" in screen(297,1,"/start")[1]
+            print("Confirmed customization reset, rejected phrase, snapshot and user preservation passed")
         finally:
             process.terminate()
             process.wait(timeout=15)

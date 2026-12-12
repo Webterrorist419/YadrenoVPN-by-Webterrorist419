@@ -34,7 +34,13 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
     if post && path.starts_with("/webhooks/modules/") {
         return module_jobs::accept(app, path, h, data).await;
     }
-    let ui = app.ui.as_ref().ok_or(Fault("route_not_found"))?;
+    let ui = app
+        .ui
+        .as_ref()
+        .ok_or(Fault("route_not_found"))?
+        .read()
+        .map_err(|_| Fault("internal_error"))?
+        .clone();
     if !post && path.starts_with("/ui/bot-avatar/") {
         return profile::serve(app, path, h);
     }

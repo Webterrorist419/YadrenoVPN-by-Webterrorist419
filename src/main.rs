@@ -9,6 +9,7 @@ mod composition;
 mod config;
 mod controls;
 mod coupons;
+mod customize;
 mod db;
 mod editor;
 mod finance;
@@ -141,7 +142,7 @@ pub struct Runtime {
     cfg: config::Config,
     profile: profile::Cache,
     db: db::Pool,
-    ui: Option<ui::Ui>,
+    ui: Option<std::sync::RwLock<Arc<ui::Ui>>>,
     lang: String,
     origin: String,
     http: reqwest::Client,
@@ -228,7 +229,10 @@ async fn main() -> Result<()> {
         instance::origin(&origin)?;
     }
     let ui = if enabled {
-        Some(ui::Ui::load(Path::new("web_runtime"), &lang)?)
+        Some(std::sync::RwLock::new(Arc::new(ui::Ui::load(
+            Path::new("web_runtime"),
+            &lang,
+        )?)))
     } else {
         None
     };

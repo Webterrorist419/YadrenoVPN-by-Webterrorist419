@@ -13,7 +13,7 @@ impl Drop for Staging {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
-fn private_dir(dir: &Path) -> Result<()> {
+pub fn private_dir(dir: &Path) -> Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
