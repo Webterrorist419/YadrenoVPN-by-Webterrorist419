@@ -38,6 +38,8 @@ jobs:
         run: python3 checks/rust_smoke.py "target/$TARGET/release/yadrenovpn"
       - name: Check Telegram polling and access controls
         run: python3 checks/rust_telegram.py "target/$TARGET/release/yadrenovpn"
+      - name: Verify native modules, webhook queue and Mini App invoices
+        run: python3 -B checks/rust_modules.py "target/$TARGET/release/yadrenovpn"
       - name: Package static executable and installer
         run: bash deploy/package-rust.sh "target/$TARGET/release/yadrenovpn"
       - uses: actions/upload-artifact@v4

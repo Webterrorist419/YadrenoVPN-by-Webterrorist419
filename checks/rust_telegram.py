@@ -36,6 +36,9 @@ class Telegram(BaseHTTPRequestHandler):
                 result = [incoming.get(timeout=.25)]
             except queue.Empty:
                 result = []
+        elif method == "createInvoiceLink":
+            outgoing.put((method,args))
+            result = "https://t.me/$test-" + args["payload"]
         elif method != "answerCallbackQuery":
             outgoing.put((method, args))
             result = {"message_id": 8}

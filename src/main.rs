@@ -21,6 +21,8 @@ mod jobs;
 mod keys;
 mod lifecycle;
 mod links;
+mod module_jobs;
+mod modules;
 mod pages;
 mod panel;
 mod payment;
@@ -34,6 +36,7 @@ mod subscriptions;
 mod telegram;
 mod traffic;
 mod ui;
+mod uploads;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use axum::{
     Json,
@@ -101,12 +104,17 @@ fn fault(e: anyhow::Error) -> Response {
         | "quote_changed"
         | "payment_method_unavailable" => 409,
         "access_denied" | "csrf_failed" | "origin_invalid" => 403,
-        "route_not_found" | "subscription_not_found" | "not_found" => 404,
+        "file_not_found"
+        | "operation_not_found"
+        | "route_not_found"
+        | "subscription_not_found"
+        | "not_found" => 404,
         "method_not_allowed" => 405,
         "rate_limited" => 429,
         "authentication_busy"
         | "temporarily_unavailable"
         | "service_unavailable"
+        | "module_unavailable"
         | "panel_unavailable" => 503,
         "internal_error" => 500,
         "subscription_owned"
@@ -128,6 +136,7 @@ pub struct Runtime {
     seed: Value,
     admin: Value,
     dialogs: telegram::Dialogs,
+    modules: modules::Registry,
     cfg: config::Config,
     profile: profile::Cache,
     db: db::Pool,
@@ -225,6 +234,7 @@ async fn main() -> Result<()> {
     if args == ["--apply-web"] {
         instance::apply(&mut conn, &cfg, port)?;
     }
+    let modules = modules::load()?;
     if args == ["--check"] || args == ["--apply-web"] || args == ["--check-installed"] {
         db::check(&conn)?;
         println!("schema=141 language={lang} port={port}");
@@ -234,6 +244,7 @@ async fn main() -> Result<()> {
         seed: db::seed(&lang, false)?,
         admin: db::seed("ru", true)?,
         dialogs: Default::default(),
+        modules,
         profile: profile::Profile::load(&cfg),
         cfg,
         db: Arc::new(tokio::sync::Mutex::new(conn)),
@@ -253,6 +264,11 @@ async fn main() -> Result<()> {
     let router = axum::Router::new()
         .fallback(api::handle)
         .layer(axum::extract::DefaultBodyLimit::max(65536))
+        .route(
+            "/api/v1/modules/{id}/files",
+            axum::routing::post(uploads::post)
+                .layer(axum::extract::DefaultBodyLimit::max(uploads::MAX + 65536)),
+        )
         .with_state(app.clone());
     if !offline {
         telegram::identify(&app)

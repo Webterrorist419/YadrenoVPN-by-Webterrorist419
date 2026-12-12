@@ -200,6 +200,9 @@ pub async fn handle(
     let id = arg.parse::<i64>().unwrap_or_default();
     let text = s(&message["text"]).trim();
     let back = "admin_panel";
+    if action == "admin_modules" {
+        return module_jobs::dashboard(app, &args).await;
+    }
     if action == "admin_cfg" {
         return controls::handle(app, chat, &args, message, &previous).await;
     }
@@ -504,6 +507,7 @@ pub async fn handle(
             "admin_bot_settings"=>{
                 title=tr("admin_misc.admin_main_menu_kb.5");
                 buttons.push(line("📝 Страницы","admin_pages"));
+                buttons.push(line("🧩 Расширения","admin_modules"));
                 buttons.push(line("⚙️ Устройства, сроки, уведомления и оформление","admin_cfg:list"));
                 buttons.push(line("📦 Создать резервную копию","admin_backup"));
                 for (i,key) in FLAGS.iter().enumerate(){if (5..=17).contains(&i){continue} buttons.push(line(&format!("{} {key}",if setting(&tx,key)?=="1"{"✅"}else{"⬜"}),&format!("admin_flag:{i}")));}

@@ -375,6 +375,12 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
         db::run(&app.db, move |c| invoice::check(c, chat, &data, true)).await?;
         command = format!("order:{order}");
     }
+    if !app.modules.is_empty()
+        && (command == "input" && raw.starts_with('/') || command.starts_with("module:"))
+        && let Some(view) = module_jobs::chat(app, uid, &command, raw, &idem).await?
+    {
+        return deliver(app, chat, mid, view).await;
+    }
     let view = if command.starts_with("admin_") {
         require(app.cfg.admin_ids.contains(&chat), "access_denied")?;
         admin::handle(app, chat, &command, message, previous).await?

@@ -2,6 +2,7 @@ use crate::*;
 use tokio::time::{Duration, sleep};
 
 fn cleanup(c: &mut Connection) -> Result<()> {
+    uploads::clean(c)?;
     let tx = c.transaction()?;
     tx.execute_batch("DELETE FROM account_link_requests WHERE expires_at<unixepoch()-86400;
         DELETE FROM account_email_tokens WHERE expires_at<unixepoch()-86400;
@@ -209,6 +210,9 @@ async fn traffic(app: &App) -> Result<()> {
 }
 pub fn start(app: App) {
     tokio::spawn(backup::daily(app.clone()));
+    if !app.modules.is_empty() {
+        tokio::spawn(module_jobs::work(app.clone()));
+    }
     for (job, delay) in [
         ("keys", 60),
         ("orders", 90),

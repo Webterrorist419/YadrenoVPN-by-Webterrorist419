@@ -37,7 +37,7 @@ server {
     ssl_certificate $cert;
     ssl_certificate_key $key;
     ssl_protocols TLSv1.2 TLSv1.3;
-    client_max_body_size 16m;
+    client_max_body_size 21m;
     add_header X-Content-Type-Options nosniff always;
     location / {
         proxy_pass http://127.0.0.1:$port;

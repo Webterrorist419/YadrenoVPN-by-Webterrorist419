@@ -31,6 +31,9 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
     if path == "/health" && !post {
         return Ok(Json(json!({"ready":true})).into_response());
     }
+    if post && path.starts_with("/webhooks/modules/") {
+        return module_jobs::accept(app, path, h, data).await;
+    }
     let ui = app.ui.as_ref().ok_or(Fault("route_not_found"))?;
     if !post && path.starts_with("/ui/bot-avatar/") {
         return profile::serve(app, path, h);
@@ -100,6 +103,18 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
             .ok_or_else(|| Fault("invalid_request").into())
     };
     let idem = header(h, "idempotency-key").to_string();
+    if parts.first() == Some(&"modules") {
+        return modules::endpoint(
+            app,
+            id,
+            &parts,
+            post,
+            uri.query().unwrap_or_default(),
+            b,
+            idem,
+        )
+        .await;
+    }
     if matches!(parts.first(), Some(&"quotes" | &"orders")) || route == "balance/topups" {
         return Ok(Json(
             payment::endpoint(app, id, &parts, post, b, idem, s(&u["source"]).into()).await?,
@@ -202,7 +217,7 @@ async fn dispatch(app: &App, m: Method, uri: &Uri, h: &HeaderMap, data: Bytes) -
             ["bootstrap"]=>{
                 let trial=offers(c,id)?.iter().any(|o|o["eligible"]==true);
                 let promo=!one(c,"SELECT id FROM promo_codes WHERE is_active=1 AND (expires_at IS NULL OR datetime(expires_at)>CURRENT_TIMESTAMP) AND (activation_limit IS NULL OR usage_count<activation_limit) LIMIT 1",[])?.is_null();
-                json!({"api_version":1,"auth":auth::settings(c,&state.cfg)?,"modules":[],"features":{"subscriptions":true,"trial":trial,"promotions":promo,"referrals":setting(c,"referral_enabled")?=="1","balance":balance_enabled(c)?,"subscription_import":true,"support_chat":false}})
+                json!({"api_version":1,"auth":auth::settings(c,&state.cfg)?,"modules":modules::available(c,&state)?,"features":{"subscriptions":true,"trial":trial,"promotions":promo,"referrals":setting(c,"referral_enabled")?=="1","balance":balance_enabled(c)?,"subscription_import":true,"support_chat":false}})
             },
             ["ui","settings"]=>ui_settings(c,&state)?,
             ["admin","ui","preview"]=>bail!(Fault("access_denied")),
