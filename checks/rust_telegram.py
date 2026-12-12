@@ -150,6 +150,20 @@ def run(executable, fixture):
                     db.execute("INSERT INTO server_groups VALUES(1,1)")
                     db.execute("INSERT INTO tariffs(name,duration_days,group_id,price_minor,max_ips) VALUES('QA',3,1,100,2)")
                     db.execute("UPDATE trial_offers SET tariff_id=2,is_enabled=1 WHERE id=1")
+                assert "admin_field:capacity:1" in screen(225,1,"admin_server:1")[1]
+                assert "admin_field:devices:2" in screen(226,1,"admin_tariff:2")[1]
+                for i, action, content in [(227,"capacity:1","11"),(229,"devices:2","3"),(231,"connection:1","Local | http://127.0.0.1:19245/qa/ | "+auth+" | 3.12.0")]:
+                    screen(i,1,"admin_field:"+action)
+                    incoming.put({"update_id":i+1, "message":{"message_id":i+1,"from":{"id":1},
+                                  "chat":{"id":1,"type":"private"},"text":content}})
+                    if action=="connection:1":
+                        assert outgoing.get(timeout=10)[0]=="deleteMessage"
+                    view = outgoing.get(timeout=10)[1]
+                    assert "сохранены" in view["text"] and auth not in str(view)
+                with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                    assert db.execute("SELECT max_users FROM servers WHERE id=1").fetchone()==(11,)
+                    assert db.execute("SELECT max_ips FROM tariffs WHERE id=2").fetchone()==(3,)
+                print("Editing capacity, devices and validated panel credentials passed")
                 _, ids = screen(6,1,"admin_inbounds:1")
                 assert "⬜" in ids["admin_select:1:1"]["text"]
                 _, selected = screen(7,1,"admin_select:1:1")

@@ -203,6 +203,9 @@ pub async fn handle(
     if matches!(action, "admin_page" | "admin_pages" | "admin_ed") {
         return editor::handle(app, chat, command, message, &previous).await;
     }
+    if matches!(action, "admin_field" | "admin_store") {
+        return catalog_admin::edit(app, chat, &args, message, &previous).await;
+    }
     if action.starts_with("admin_provider")
         || action.starts_with("admin_refs")
         || matches!(action, "admin_rate_edit" | "admin_rate_save")
@@ -239,7 +242,7 @@ pub async fn handle(
     let prompt: Option<(String, String)> = match action {
         "admin_addserver" => Some((
             "admin_newserver".to_string(),
-            "Название | https://host:port/path | API-токен | 3.12.0".into(),
+            catalog_admin::ENDPOINT.into(),
         )),
         "admin_addtariff" => Some((
             "admin_newtariff".into(),
@@ -269,23 +272,11 @@ pub async fn handle(
         return Ok(menu(app, &label, vec![], back));
     }
     if action == "admin_newserver" {
-        let values = text.split('|').map(str::trim).collect::<Vec<_>>();
-        require(values.len() == 4, "invalid_request")?;
-        let url = imports::validate(values[1])?;
-        let srv = json!({"name":values[0],"host":url.host_str(),"port":url.port_or_known_default(),"protocol":url.scheme(),"web_base_path":url.path(),"api_token":values[2],"panel_version":values[3],"selected_inbound_ids":"[]"});
-        let _ = telegram::call(
-            app,
-            "deleteMessage",
-            json!({"chat_id":chat,"message_id":message["message_id"]}),
-        )
-        .await;
-        panel::Panel::connect(app, srv.clone())
-            .await?
-            .inbounds()
-            .await?;
+        require(previous["next"] == "admin_newserver", "access_denied")?;
+        let srv = catalog_admin::connect(app, chat, message).await?;
         let sid=db::run(&app.db,move|c|{
             let tx=c.transaction()?;
-            tx.execute("INSERT INTO servers(name,host,port,protocol,web_base_path,api_token,panel_version,login,password,selected_inbound_ids) VALUES(?,?,?,?,?,?,?,'','','[]')",params![s(&srv["name"]),s(&srv["host"]),n(&srv["port"]),s(&srv["protocol"]),s(&srv["web_base_path"]),s(&srv["api_token"]),s(&srv["panel_version"])])?;
+            tx.execute("INSERT INTO servers(name,host,port,protocol,web_base_path,api_token,panel_version,login,password,selected_inbound_ids) VALUES(?,?,?,?,?,?,?,?,?,'[]')",params![s(&srv["name"]),s(&srv["host"]),n(&srv["port"]),s(&srv["protocol"]),s(&srv["web_base_path"]),srv["api_token"].as_str(),s(&srv["panel_version"]),s(&srv["login"]),s(&srv["password"])])?;
             let id=tx.last_insert_rowid();
             tx.execute("INSERT INTO server_groups VALUES(?,1)",[id])?;
             tx.commit()?;Ok(id)
@@ -345,7 +336,8 @@ pub async fn handle(
                 let days=match unit{"hour"=>0,"day"=>duration,"month"=>duration.checked_mul(30).context("duration")?,_=>bail!(Fault("invalid_request"))};
                 let price=money(fields[2])?;
                 let gb=fields[3].parse::<i64>()?;let ips=fields[4].parse::<i64>()?;
-                require(duration>=0&&price>=0&&gb>=0&&(0..1000).contains(&ips),"invalid_request")?;
+                require(!fields[0].is_empty()&&(0..=36500).contains(&duration)&&price>=0&&(0..=10000000).contains(&gb)&&(0..1000).contains(&ips)&&matches!(fields[6],"immediate"|"first_use")&&(duration>0||unit!="hour"&&fields[6]=="immediate"),"invalid_request")?;
+                require(!one(&tx,"SELECT id FROM tariff_groups WHERE id=?",[fields[5].parse::<i64>()?])?.is_null(),"not_found")?;
                 tx.execute("INSERT INTO tariffs(name,duration_days,duration_value,duration_unit,activation_mode,traffic_limit_gb,max_ips,price_minor,group_id,is_active) VALUES(?,?,?,?,?,?,?,?,?,1)",params![fields[0],days,duration,unit,if unit=="hour"{"first_use"}else{fields[6]},gb,ips,price,fields[5].parse::<i64>()?])?;
                 tab="admin_tariffs";
             },
@@ -406,8 +398,11 @@ pub async fn handle(
             },
             "admin_server"=>{
                 parent="admin_servers";
-                let r=one(&tx,"SELECT name,host,port,panel_version,selected_inbound_ids,is_active FROM servers WHERE id=?",[id])?;
+                let r=one(&tx,"SELECT name,host,port,panel_version,selected_inbound_ids,is_active,max_users FROM servers WHERE id=?",[id])?;
                 title=format!("<b>{}</b> · {}:{}\n3x-ui {} · {}",html(&name(&r)),html(s(&r["host"])),r["port"],html(s(&r["panel_version"])),html(s(&r["selected_inbound_ids"])));
+                title.push_str(&format!("\nЛимит пользователей — {}",r["max_users"]));
+                buttons.push(vec![btn("Название",&format!("admin_field:srvname:{id}")),btn("Лимит",&format!("admin_field:capacity:{id}"))]);
+                buttons.push(line("⚙️ Подключение к панели",&format!("admin_field:connection:{id}")));
                 buttons.push(line("☑️ Inbound",&format!("admin_inbounds:{id}")));
                 buttons.push(line(&tr(if r["is_active"]==1{"admin_servers.server_view_kb.2"}else{"admin_servers.server_view_kb.3"}),&format!("admin_toggle_server:{id}")));
                 for group in rows(&tx,"SELECT id,name,EXISTS(SELECT 1 FROM server_groups WHERE server_id=? AND group_id=tariff_groups.id) AS active FROM tariff_groups",[id])?{
@@ -430,9 +425,12 @@ pub async fn handle(
                 parent="admin_payments";
                 title=tr("admin_payments.payments_menu_kb.4");
                 title.push_str("\nСбрасывать трафик 1-го числа для выбранных групп");
-                for r in rows(&tx,"SELECT id,name,monthly_traffic_reset_enabled FROM tariff_groups ORDER BY sort_order",[])?{
+                for r in rows(&tx,"SELECT id,name,monthly_traffic_reset_enabled,subscription_parent_group_id FROM tariff_groups ORDER BY sort_order",[])?{
                     let active=r["monthly_traffic_reset_enabled"]==1;
+                    let gid=n(&r["id"]);
+                    if let Some(parent)=r["subscription_parent_group_id"].as_i64(){title.push_str(&format!("\n#{gid} → #{parent}"));}
                     buttons.push(line(&format!("{} #{} · {}",if active{"✅"}else{"⬜"},r["id"],name(&r)),&format!("admin_monthly:{}:{}",r["id"],if active{0}else{1})));
+                    buttons.push(vec![btn("Название",&format!("admin_field:groupname:{gid}")),btn("Связать",&format!("admin_field:parent:{gid}")),btn("Порядок",&format!("admin_field:groupsort:{gid}"))]);
                 }
                 buttons.push(line("➕ 📂","admin_addgroup"));
             },
@@ -450,6 +448,10 @@ pub async fn handle(
                 parent="admin_tariffs";
                 let t=one(&tx,"SELECT * FROM tariffs WHERE id=?",[id])?;
                 title=format!("{} · {} {}\n{} {} · {} GB · {} IP",html(&name(&t)),payment::amount(n(&t["price_minor"]),"RUB"),setting(&tx,"base_currency")?,t["duration_value"].as_i64().unwrap_or(n(&t["duration_days"])),s(&t["duration_unit"]),t["traffic_limit_gb"],t["max_ips"]);
+                title.push_str(&format!("\nГруппа #{} · {}\n{}",t["group_id"],if t["activation_mode"]=="first_use"{"С первого подключения"}else{"С момента покупки"},html(s(&t["description"]))));
+                for group in [[("Срок","term"),("Трафик","quota"),("Устройства","devices")],[("Описание","desc"),("Группа","groupid"),("Порядок","position")]]{
+                    buttons.push(group.into_iter().map(|(label,key)|btn(label,&format!("admin_field:{key}:{id}"))).collect());
+                }
                 buttons.push(vec![btn("✏️",&format!("admin_editname:{id}")),btn("💳",&format!("admin_editprice:{id}"))]);
                 buttons.push(line(&tr(if t["is_visible"]==1{"admin_tariffs.tariff_view_kb.2"}else{"admin_tariffs.tariff_view_kb.3"}),&format!("admin_toggle_tariff:{id}")));
                 buttons.push(line("🗑",&format!("admin_confirmdel:{id}")));

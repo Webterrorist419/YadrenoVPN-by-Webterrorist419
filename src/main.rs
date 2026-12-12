@@ -3,6 +3,7 @@ mod api;
 mod audience;
 mod auth;
 mod backup;
+mod catalog_admin;
 mod composition;
 mod config;
 mod db;
