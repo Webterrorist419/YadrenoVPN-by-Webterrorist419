@@ -9,6 +9,7 @@ mod finance;
 mod gateway;
 mod identity;
 mod imports;
+mod instance;
 mod jobs;
 mod keys;
 mod links;
@@ -159,12 +160,27 @@ async fn main() -> Result<()> {
     {
         return config::convert(Path::new(file), Path::new(dest));
     }
+    if let [op, file, dest, option] = &args[..] {
+        match op.as_str() {
+            "prepare-install" => {
+                return instance::prepare(Path::new(file), Path::new(dest), Path::new(option));
+            }
+            "web-config" => return instance::with_web(Path::new(file), Path::new(dest), option),
+            _ => {}
+        }
+    }
     if args == ["--version"] {
         println!("yadrenovpn {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let cfg = config::read(Path::new("rust-config.json"))?;
-    let conn = db::open(&cfg.database, &cfg.language)?;
+    if matches!(args.as_slice(),[op] if op=="--check-installed" || op=="--apply-web") {
+        ensure!(
+            cfg.database == Path::new("data/vpn_bot.db"),
+            "unexpected installation database"
+        );
+    }
+    let mut conn = db::open(&cfg.database, &cfg.language)?;
     let lang = setting(&conn, "installation_language")?;
     let origin = cfg
         .web_origin
@@ -172,13 +188,16 @@ async fn main() -> Result<()> {
         .unwrap_or(setting(&conn, "web_public_origin")?)
         .trim_end_matches('/')
         .to_string();
-    let enabled = cfg.web_origin.is_some() || setting(&conn, "web_enabled")? == "1";
+    let enabled = cfg.web_origin.is_some()
+        || (args != ["--apply-web"] && setting(&conn, "web_enabled")? == "1");
     let port = cfg
         .web_port
         .unwrap_or(setting(&conn, "web_listen_port")?.parse().unwrap_or(18764));
     let offline = args == ["--offline"];
     ensure!(
-        offline || args.is_empty() || args == ["--check"],
+        offline
+            || args.is_empty()
+            || matches!(args.as_slice(),[op] if matches!(op.as_str(),"--check"|"--check-installed"|"--apply-web"|"--publish-menu")),
         "usage: yadrenovpn [--check|--offline|--version|import-config config.py rust-config.json]"
     );
     ensure!(
@@ -186,18 +205,17 @@ async fn main() -> Result<()> {
         "configure Telegram token and administrators"
     );
     if enabled {
-        let url = url::Url::parse(&origin)?;
-        ensure!(
-            url.scheme() == "https" && url.origin().ascii_serialization() == origin,
-            "invalid HTTPS origin"
-        );
+        instance::origin(&origin)?;
     }
     let ui = if enabled {
         Some(ui::Ui::load(Path::new("web_runtime"), &lang)?)
     } else {
         None
     };
-    if args == ["--check"] {
+    if args == ["--apply-web"] {
+        instance::apply(&mut conn, &cfg, port)?;
+    }
+    if args == ["--check"] || args == ["--apply-web"] || args == ["--check-installed"] {
         db::check(&conn)?;
         println!("schema=141 language={lang} port={port}");
         return Ok(());
@@ -218,6 +236,9 @@ async fn main() -> Result<()> {
             .redirect(reqwest::redirect::Policy::none())
             .build()?,
     });
+    if args == ["--publish-menu"] {
+        return instance::menu(&app).await;
+    }
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let router = axum::Router::new()
         .fallback(api::handle)

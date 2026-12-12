@@ -29,7 +29,10 @@ jobs:
       - run: cargo clippy --locked --target "$TARGET" --all-targets -- -D warnings
       - run: cargo test --locked --target "$TARGET"
       - run: cargo build --locked --release --target "$TARGET"
-      - run: bash -n install.sh
+      - name: Verify installer and release package scripts
+        run: |
+          bash -n install.sh
+          shellcheck install.sh deploy/package-rust.sh
       - name: Check API, login and session persistence
         run: python3 checks/rust_smoke.py "target/$TARGET/release/yadrenovpn"
       - name: Check Telegram polling and access controls
@@ -86,5 +89,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           flags=()
-          [[ "$GITHUB_REF_NAME" != rust-v*-* ]] || flags+=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${flags[@]}"
+          if [[ "$GITHUB_REF_NAME" == rust-v*-* ]]; then
+            flags+=(--prerelease --latest=false --notes "Тестовая сборка YadrenoVPN для Linux x86-64. Функциональная совместимость пока неполная. Используйте отдельного тестового бота и копию базы. Не обновляйте рабочие установки. Ограничения и инструкция https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/RUST.md")
+          else
+            flags+=(--generate-notes)
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.tar.gz.sha256 --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}"

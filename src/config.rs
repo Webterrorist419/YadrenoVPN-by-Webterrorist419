@@ -155,6 +155,22 @@ pub fn convert(file: &Path, dest: &Path) -> Result<()> {
             password: get("RECOVERY_SMTP_PASSWORD", "")?,
         })
     };
+    let metadata = file
+        .parent()
+        .and_then(Path::parent)
+        .map(|root| root.join("instance.json"));
+    let web_port = if let Some(path) = metadata.filter(|p| p.is_file() && !p.is_symlink()) {
+        let meta: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        Some(
+            meta["port"]
+                .as_u64()
+                .and_then(|v| u16::try_from(v).ok())
+                .filter(|&v| v >= 1024)
+                .context("invalid instance port")?,
+        )
+    } else {
+        None
+    };
     let cfg = Config {
         bot_token: get("BOT_TOKEN", "")?,
         admin_ids: serde_json::from_value(
@@ -166,7 +182,7 @@ pub fn convert(file: &Path, dest: &Path) -> Result<()> {
         telegram_oauth: urls("TELEGRAM_OAUTH_URL", "https://oauth.telegram.org")?,
         smtp,
         web_origin: None,
-        web_port: None,
+        web_port,
     };
     ensure!(
         !cfg.bot_token.is_empty() && !cfg.admin_ids.is_empty(),
