@@ -1,5 +1,9 @@
 # YadrenoVPN by Webterrorist419
 
+> Ветка `rust-port` предназначена для испытаний переноса. [Инструкция для Rust, ограничения, установка и откат](RUST.md). В этой ветке `install.sh` устанавливает готовый бинарный файл. На рабочем сервере пока используйте [стабильную ветку main](https://github.com/Webterrorist419/YadrenoVPN-by-Webterrorist419/tree/main).
+
+## Документация исходной версии
+
 **Автор оригинального YadrenoVPN — [plushkin](https://github.com/plushkinv).**
 
 Это доработанная сборка Webterrorist419 на основе оригинального проекта [plushkinv/YadrenoVPN](https://github.com/plushkinv/YadrenoVPN).

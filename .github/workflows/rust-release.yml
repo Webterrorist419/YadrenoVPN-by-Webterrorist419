@@ -1,0 +1,88 @@
+name: Rust binary
+on:
+  push:
+    branches: [rust-port]
+    tags: ["rust-v*"]
+  pull_request:
+    branches: [rust-port]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TARGET: x86_64-unknown-linux-musl
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add "$TARGET"
+          rustup component add clippy rustfmt
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --target "$TARGET" --all-targets -- -D warnings
+      - run: cargo test --locked --target "$TARGET"
+      - run: cargo build --locked --release --target "$TARGET"
+      - run: |
+          bash -n install.sh
+          python3 checks/rust_smoke.py "target/$TARGET/release/yadrenovpn"
+          python3 checks/rust_telegram.py "target/$TARGET/release/yadrenovpn"
+          bash deploy/package-rust.sh "target/$TARGET/release/yadrenovpn"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: dist/*
+          if-no-files-found: error
+  compatibility:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        distro: ["debian:12-slim", "debian:13-slim", "ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04"]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64
+          path: dist
+      - name: Verify and start the packaged server in a clean container
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" "${{ matrix.distro }}" bash -ec '
+            cd /dist
+            sha256sum -c *.sha256
+            cd /tmp
+            tar -xzf /dist/*.tar.gz
+            cp rust-config.example.json rust-config.json
+            ./yadrenovpn --offline &
+            pid=$!
+            for i in {1..50}; do
+              if exec 3<>/dev/tcp/127.0.0.1/18764; then break; fi
+              sleep .2
+            done
+            printf "GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3
+            grep -q "\"ready\":true" <&3
+            kill -TERM "$pid"
+            wait "$pid"
+            test -s data/vpn_bot.db'
+  release:
+    if: startsWith(github.ref, 'refs/tags/rust-v') && github.event_name == 'push'
+    needs: compatibility
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          [[ "$GITHUB_REF_NAME" != rust-v*-* ]] || flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${flags[@]}"

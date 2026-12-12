@@ -1,0 +1,133 @@
+"""Local loopback Telegram fixture. No external webhook or bot token is used."""
+import json
+import os
+import queue
+import secrets
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.request import urlopen
+
+
+incoming = queue.Queue()
+outgoing = queue.Queue()
+
+
+class Telegram(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        method = self.path.rsplit("/", 1)[-1]
+        data = self.rfile.read(int(self.headers["Content-Length"]))
+        args = json.loads(data) if "application/json" in self.headers["Content-Type"] else {}
+        result = True
+        if method == "getMe":
+            result = {"id": 123456, "username": "FixtureBot", "is_bot": True}
+        elif method == "getUpdates":
+            try:
+                result = [incoming.get(timeout=.25)]
+            except queue.Empty:
+                result = []
+        elif method != "answerCallbackQuery":
+            outgoing.put((method, args))
+            result = {"message_id": 8}
+        response = json.dumps({"ok": True, "result": result}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
+
+def update(i, uid, value):
+    sender = {"id": uid, "first_name": "<test>", "username": "qa_user"}
+    message = {"message_id": i, "from": sender, "chat": {"type": "private", "id": uid}}
+    if value.startswith("/"):
+        item = {"message": {**message, "text": value}}
+    else:
+        item = {"callback_query": {"id": str(i), "message": message, "from": sender, "data": value}}
+    incoming.put({"update_id": i, **item})
+
+
+def screen(i, uid, value):
+    update(i, uid, value)
+    method, response = outgoing.get(timeout=15)
+    assert response["chat_id"] == uid
+    buttons = [b for row in response["reply_markup"]["inline_keyboard"] for b in row]
+    return response["text"], {x.get("callback_data", x.get("text")): x for x in buttons}
+
+
+def run(executable, fixture):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    with tempfile.TemporaryDirectory() as work:
+        cfg = {"language": "ru", "admin_ids": [1], "bot_token": "123456:" + secrets.token_urlsafe(),
+               "telegram_api": ["http://127.0.0.1:" + str(fixture.server_port)],
+               "telegram_oauth": ["https://oauth.telegram.org"], "web_port": port,
+               "database": "data/vpn_bot.db"}
+        Path(work, "rust-config.json").write_text(json.dumps(cfg))
+        process = subprocess.Popen([str(Path(executable).resolve())], cwd=work)
+        try:
+            for _ in range(100):
+                assert process.poll() is None
+                try:
+                    with urlopen(f"http://127.0.0.1:{port}/health") as r:
+                        assert json.load(r)["ready"]
+                        break
+                except OSError:
+                    time.sleep(.1)
+            _, main = screen(1, 2, "/start")
+            assert main["cmd_my_keys"]["style"] == "primary"
+            assert main["cmd_buy"]["style"] == "primary"
+            assert "admin_panel" not in main
+            update(2, 2, "admin_panel")
+            _, admin = screen(3, 1, "/admin")
+            assert "admin_users" in admin and "admin_payments" in admin
+            _, settings = screen(4, 1, "admin_bot_settings")
+            assert "admin_pages" in settings
+            assert "cmd_back_main" in screen(5, 2, "cmd_my_keys")[1]
+            print("Telegram getMe, polling, /start, keyboard colors and admin isolation passed")
+            if "QA_XUI_TOKEN_FILE" in os.environ:
+                with sqlite3.connect(Path(work, "data/vpn_bot.db")) as db:
+                    auth = Path(os.environ["QA_XUI_TOKEN_FILE"]).read_text().split(":", 1)[1].strip()
+                    db.execute("""INSERT INTO servers(name,host,port,web_base_path,login,password,protocol,api_token,panel_version,selected_inbound_ids)
+                       VALUES('Local','127.0.0.1',19245,'/qa/','','','http',?,'3.12.0','[]')""",(auth,))
+                    db.execute("INSERT INTO server_groups VALUES(1,1)")
+                    db.execute("INSERT INTO tariffs(name,duration_days,group_id,price_minor,max_ips) VALUES('QA',3,1,100,2)")
+                    db.execute("UPDATE trial_offers SET tariff_id=2,is_enabled=1 WHERE id=1")
+                _, ids = screen(6,1,"admin_inbounds:1")
+                assert "⬜" in ids["admin_select:1:1"]["text"]
+                _, selected = screen(7,1,"admin_select:1:1")
+                assert "☑" in selected["admin_select:1:1"]["text"]
+                screen(8,1,"admin_save:1")
+                assert "activate:1" in screen(9,2,"cmd_trial")[1]
+                update(10,2,"activate:1")
+                assert outgoing.get(timeout=15)[0] == "sendPhoto"
+                assert "key:1" in screen(11,2,"cmd_my_keys")[1]
+                assert "replace:1" in screen(12,2,"key:1")[1]
+                assert "confirm:1:1" in screen(13,2,"replace:1")[1]
+                assert "recreate:1:1" in screen(14,2,"confirm:1:1")[1]
+                text, buttons = screen(15,2,"recreate:1:1")
+                assert "http" not in text and "QR" not in text
+                assert any(x.get("url") and x.get("style")=="success" for x in buttons.values())
+                print("Admin inbound selection, trial QR and QR-free replacement passed")
+        finally:
+            process.terminate()
+            process.wait(timeout=15)
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--fixture":
+        ThreadingHTTPServer(("127.0.0.1", 19283), Telegram).serve_forever()
+    else:
+        with ThreadingHTTPServer(("127.0.0.1", 0), Telegram) as fixture:
+            threading.Thread(target=fixture.serve_forever, daemon=True).start()
+            run(sys.argv[1],fixture)

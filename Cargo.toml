@@ -22,6 +22,9 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 mime_guess = "2"
 rand = "0.8"
 regex = "1"
+png = "0.18"
+qrcode = { version = "0.14", default-features = false }
+rust_decimal = { version = "1", default-features = false, features = ["std"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart", "cookies"] }
 rusqlite = { version = "0.38", features = ["bundled", "backup", "serde_json"] }
 serde = { version = "1", features = ["derive"] }

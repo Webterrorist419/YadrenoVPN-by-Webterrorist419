@@ -1,0 +1,572 @@
+use crate::*;
+use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
+use tokio::sync::Mutex;
+pub type Dialogs = Mutex<HashMap<i64, (i64, Value)>>;
+pub async fn remember(app: &App, chat: i64, v: Value) {
+    let mut map = app.dialogs.lock().await;
+    map.retain(|_, (expiry, _)| *expiry >= now());
+    map.insert(chat, (now() + 900, v));
+}
+pub async fn call(app: &App, method: &str, data: Value) -> Result<Value> {
+    for base in &app.cfg.telegram_api {
+        let result = app
+            .http
+            .post(format!(
+                "{}/bot{}/{method}",
+                base.trim_end_matches('/'),
+                app.cfg.bot_token
+            ))
+            .json(&data)
+            .send()
+            .await;
+        let Ok(res) = result else { continue };
+        let Ok(value) = res.json::<Value>().await else {
+            continue;
+        };
+        if value["ok"] == true {
+            return Ok(value["result"].clone());
+        }
+        if value["error_code"] == 429 {
+            tokio::time::sleep(Duration::from_secs(
+                n(&value["parameters"]["retry_after"]).clamp(1, 60) as u64,
+            ))
+            .await;
+        }
+        if s(&value["description"]).contains("message is not modified") {
+            return Ok(json!(true));
+        }
+        if value["error_code"] == 403 {
+            bail!(Fault("bot_blocked"))
+        }
+        if n(&value["error_code"]) < 500 {
+            break;
+        }
+    }
+    bail!(Fault("telegram_unavailable"))
+}
+fn qr(content: &str) -> Result<Vec<u8>> {
+    let code = qrcode::QrCode::new(content)?;
+    let size = (code.width() + 8) * 8;
+    let mut pixels = vec![255; size * size];
+    for y in 0..code.width() {
+        for x in 0..code.width() {
+            if code[(x, y)] == qrcode::Color::Dark {
+                for row in 0..8 {
+                    let i = ((y + 4) * 8 + row) * size + (x + 4) * 8;
+                    pixels[i..i + 8].fill(0);
+                }
+            }
+        }
+    }
+    let mut data = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut data, size as u32, size as u32);
+        enc.set_color(png::ColorType::Grayscale);
+        enc.write_header()?.write_image_data(&pixels)?;
+    }
+    Ok(data)
+}
+pub fn btn(label: &str, data: &str) -> Value {
+    json!({"text":label,"callback_data":data})
+}
+pub fn page(text: &str, kb: Vec<Vec<Value>>) -> Value {
+    json!({"text":text,"parse_mode":"HTML","link_preview_options":{"is_disabled":true},"reply_markup":{"inline_keyboard":kb}})
+}
+pub async fn deliver(app: &App, chat: i64, mid: i64, mut v: Value) -> Result<()> {
+    v["chat_id"] = json!(chat);
+    if let Some(raw) = v["qr"].as_str() {
+        let photo = qr(raw)?;
+        let form = reqwest::multipart::Form::new()
+            .text("chat_id", chat.to_string())
+            .text("caption", s(&v["text"]).to_owned())
+            .text("parse_mode", "HTML")
+            .text("reply_markup", v["reply_markup"].to_string())
+            .part(
+                "photo",
+                reqwest::multipart::Part::bytes(photo)
+                    .file_name("subscription.png")
+                    .mime_str("image/png")?,
+            );
+        let res = app
+            .http
+            .post(format!(
+                "{}/bot{}/sendPhoto",
+                app.cfg.telegram_api[0].trim_end_matches('/'),
+                app.cfg.bot_token
+            ))
+            .multipart(form)
+            .send()
+            .await?
+            .json::<Value>()
+            .await?;
+        require(res["ok"] == true, "telegram_unavailable")?;
+    } else if let Some(media) = v.get("media").cloned() {
+        let target = s(&media["kind"]);
+        let method = match target {
+            "video" => "sendVideo",
+            "animation" => "sendAnimation",
+            "document" => "sendDocument",
+            _ => "sendPhoto",
+        };
+        call(app,method,json!({"chat_id":chat,target:media["file"],"caption":v["text"],"parse_mode":"HTML","reply_markup":v["reply_markup"]})).await?;
+    } else {
+        if mid > 0 {
+            v["message_id"] = json!(mid);
+            if call(app, "editMessageText", v.clone()).await.is_ok() {
+                return Ok(());
+            }
+            v.as_object_mut().unwrap().remove("message_id");
+        }
+        call(app, "sendMessage", v).await?;
+    }
+    Ok(())
+}
+pub async fn identify(app: &App) -> Result<()> {
+    let me = call(app, "getMe", json!({})).await?;
+    require(
+        me["is_bot"] == true && n(&me["id"]) > 0,
+        "telegram_unavailable",
+    )?;
+    db::run(&app.db, move |c| {
+        set(c, "web_bot_id", &n(&me["id"]).to_string())?;
+        set(c, "web_bot_username", s(&me["username"]))?;
+        Ok(())
+    })
+    .await
+}
+pub async fn listen(app: App) {
+    let mut offset = 0;
+    loop {
+        let result=call(&app,"getUpdates",json!({"limit":50,"timeout":25,"offset":offset,"allowed_updates":["message","callback_query","pre_checkout_query","my_chat_member"]})).await;
+        let Ok(Value::Array(updates)) = result else {
+            tracing::warn!("Telegram polling failed");
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            continue;
+        };
+        let mut chats = BTreeMap::<i64, Vec<Value>>::new();
+        for update in updates {
+            offset = offset.max(n(&update["update_id"]) + 1);
+            let owner = [
+                "callback_query",
+                "message",
+                "pre_checkout_query",
+                "my_chat_member",
+            ]
+            .iter()
+            .find_map(|k| update[k]["from"]["id"].as_i64())
+            .unwrap_or_default();
+            if owner > 0 {
+                chats.entry(owner).or_default().push(update);
+            }
+        }
+        let mut tasks = tokio::task::JoinSet::new();
+        for (chat, updates) in chats {
+            let app = app.clone();
+            tasks.spawn(async move {
+                for update in updates {
+                    if let Err(error) = handle(&app, chat, update).await {
+                        let code = error
+                            .downcast_ref::<Fault>()
+                            .map_or("internal_error", |f| f.0);
+                        tracing::warn!(code, "Telegram update failed");
+                        if code == "bot_blocked" {
+                            let _ = db::run(&app.db, move |c| {
+                                c.execute(
+                                    "UPDATE users SET is_bot_blocked=1 WHERE telegram_id=?",
+                                    [chat],
+                                )?;
+                                Ok(())
+                            })
+                            .await;
+                        } else if code != "access_denied" {
+                            let text = s(&app.seed["page.action_unavailable.text"]);
+                            let _ =
+                                deliver(&app, chat, 0, page(text, vec![vec![home(&app)]])).await;
+                        }
+                    }
+                }
+            });
+        }
+        while tasks.join_next().await.is_some() {}
+    }
+}
+pub fn home(app: &App) -> Value {
+    btn(
+        s(&app.seed["page.help.button.btn_back_main"]),
+        "cmd_back_main",
+    )
+}
+pub fn translate(app: &App, key: &str) -> String {
+    app.admin[key].as_str().unwrap_or(key).to_owned()
+}
+pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
+    let checkout = &update["pre_checkout_query"];
+    if !checkout.is_null() {
+        let copy = checkout.clone();
+        let ok = db::run(&app.db, move |c| invoice_check(c, chat, &copy, false))
+            .await
+            .is_ok();
+        let mut answer = json!({"pre_checkout_query_id":checkout["id"],"ok":ok});
+        if !ok {
+            answer["error_message"] = app.seed["ui.payment.invoice.stale_error"].clone();
+        }
+        call(app, "answerPreCheckoutQuery", answer).await?;
+        return Ok(());
+    }
+    if !update["my_chat_member"].is_null() {
+        let blocked = update["my_chat_member"]["new_chat_member"]["status"] == "kicked";
+        let target = n(&update["my_chat_member"]["chat"]["id"]);
+        db::run(&app.db, move |c| {
+            c.execute(
+                "UPDATE users SET is_bot_blocked=? WHERE telegram_id=?",
+                params![blocked, target],
+            )?;
+            Ok(())
+        })
+        .await?;
+        return Ok(());
+    }
+    let cb = &update["callback_query"];
+    let message = if cb.is_null() {
+        &update["message"]
+    } else {
+        &cb["message"]
+    };
+    require(
+        message["chat"]["id"] == chat && message["chat"]["type"] == "private",
+        "access_denied",
+    )?;
+    let actor = if cb.is_null() {
+        message["from"].clone()
+    } else {
+        cb["from"].clone()
+    };
+    let raw = s(&message["text"]);
+    let args = raw.split_once(' ').map_or("", |x| x.1.trim());
+    let mut command = if cb.is_null() {
+        match raw
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .split('@')
+            .next()
+            .unwrap_or("")
+        {
+            "/start" => "cmd_back_main",
+            "/help" => "cmd_help",
+            "/id" => "cmd_show_id",
+            "/profile" => "cmd_profile",
+            "/admin" => "admin_panel",
+            "/buy" => "cmd_buy",
+            "/keys" => "cmd_my_keys",
+            "/trial" => "cmd_trial",
+            "/support" => "cmd_support",
+            _ => "input",
+        }
+        .to_owned()
+    } else {
+        let _ = call(
+            app,
+            "answerCallbackQuery",
+            json!({"callback_query_id":cb["id"]}),
+        )
+        .await;
+        s(&cb["data"]).to_string()
+    };
+    let mid = if cb.is_null() {
+        0
+    } else {
+        n(&message["message_id"])
+    };
+    let previous = app
+        .dialogs
+        .lock()
+        .await
+        .remove(&chat)
+        .filter(|(until, _)| *until >= now())
+        .map(|(_, data)| data)
+        .unwrap_or_default();
+    if command == "input" && !previous.is_null() {
+        command = s(&previous["next"]).to_owned();
+    }
+    if command == "cmd_back_main" && args.starts_with("link_") {
+        command = format!("link:inspect:{}", &args[5..]);
+    }
+    if command.starts_with("link:") {
+        let view = links::telegram(app, actor, &command).await?;
+        return deliver(app, chat, mid, view).await;
+    }
+    let referral = args.strip_prefix("ref_").unwrap_or_default().to_string();
+    let user = db::run(&app.db, move |c| {
+        let uid = db::user(c, &actor, &referral)?;
+        one(
+            c,
+            "SELECT * FROM users WHERE id=? AND deletion_pending=0 AND merged_into_user_id IS NULL",
+            [uid],
+        )
+    })
+    .await?;
+    require(!user.is_null(), "access_denied")?;
+    if user["is_banned"] == 1 {
+        return deliver(
+            app,
+            chat,
+            mid,
+            page(s(&app.seed["page.access_blocked.text"]), vec![]),
+        )
+        .await;
+    }
+    let uid = n(&user["id"]);
+    let idem = format!("tg-{}", n(&update["update_id"]));
+    if !message["successful_payment"].is_null() {
+        let data = message["successful_payment"].clone();
+        let order = s(&data["invoice_payload"]).to_string();
+        db::run(&app.db, move |c| invoice_check(c, chat, &data, true)).await?;
+        command = format!("order:{order}");
+    }
+    let view = if command.starts_with("admin_") {
+        require(app.cfg.admin_ids.contains(&chat), "access_denied")?;
+        admin::handle(app, chat, &command, message, previous).await?
+    } else {
+        user_action(app, uid, chat, &command, message, idem).await?
+    };
+    if !view.is_null() {
+        deliver(app, chat, mid, view).await?;
+    }
+    Ok(())
+}
+fn invoice_check(c: &mut Connection, chat: i64, p: &Value, paid: bool) -> Result<()> {
+    let uid = n(&one(
+        c,
+        "SELECT id FROM users WHERE telegram_id=? AND is_banned=0 AND deletion_pending=0",
+        [chat],
+    )?["id"]);
+    let id = s(&p["invoice_payload"]);
+    let v = payment::order(c, uid, id)?;
+    let pricing: Value = serde_json::from_str(s(&v["pricing_json"]))?;
+    require(
+        matches!(s(&v["payment_type"]), "cards" | "stars")
+            && v["charge_currency"] == p["currency"]
+            && pricing["charge_minor"] == p["total_amount"]
+            && n(&p["total_amount"]) > 0
+            && !v["operation_id"].is_null(),
+        "order_unavailable",
+    )?;
+    if paid {
+        require(
+            !s(&p["telegram_payment_charge_id"]).is_empty(),
+            "order_unavailable",
+        )?;
+        payment::confirmed(c, uid, id)?;
+    } else {
+        require(v["status"] == "pending", "order_unavailable")?;
+    }
+    Ok(())
+}
+async fn user_action(
+    app: &App,
+    uid: i64,
+    chat: i64,
+    cmd: &str,
+    message: &Value,
+    idem: String,
+) -> Result<Value> {
+    let parts = cmd.split(':').collect::<Vec<_>>();
+    let arg = |idx: usize| {
+        parts
+            .get(idx)
+            .and_then(|i| i.parse::<i64>().ok())
+            .unwrap_or_default()
+    };
+    let key = arg(1);
+    let sid = arg(2);
+    let mut ctx = json!({"kid":key,"sid":sid});
+    let target = match parts.as_slice() {
+        ["cmd_help"] => "help",
+        ["cmd_show_id"] => "show_id",
+        ["cmd_profile"] => "custom_profile",
+        ["cmd_referral"] => "referral",
+        ["cmd_my_keys"] => "my_keys",
+        ["cmd_trial"] | ["trial", _] => "trial",
+        ["cmd_buy"] => "prepayment",
+        ["cmd_support"] => {
+            remember(app, chat, json!({"next":"support"})).await;
+            "support_start"
+        }
+        ["support"] => {
+            support(app, uid, chat, message).await?;
+            "support_sent"
+        }
+        ["promo"] => {
+            remember(app, chat, json!({"next":"applypromo"})).await;
+            "promo_enter"
+        }
+        ["applypromo"] => {
+            let code = s(&message["text"]).to_owned();
+            let result = db::run(&app.db, move |c| api::promo(c, uid, "activate", &code)).await?;
+            ctx["promo"] = result["promo"].clone();
+            if result["ok"] == true {
+                "promo_applied"
+            } else {
+                "promo_invalid"
+            }
+        }
+        ["activate", _] => {
+            let r = keys::activate(app, uid, key, idem, "telegram".into()).await?;
+            if !r["ok"].as_bool().unwrap_or(false) {
+                "trial_already_used"
+            } else {
+                ctx["kid"] = r["key_id"].clone();
+                if r["state"] == "ready" {
+                    return delivery(app, uid, n(&r["key_id"]), false).await;
+                }
+                "key_details"
+            }
+        }
+        ["key", _] => {
+            ctx["summary"] = keys::read(app, uid, key, "summary").await?;
+            if ctx["summary"]["access_status"] == "ready" {
+                ctx["access"] = keys::read(app, uid, key, "access")
+                    .await
+                    .unwrap_or_default();
+            }
+            "key_details"
+        }
+        ["rename", _] => {
+            remember(app, chat, json!({"next":format!("name:{key}")})).await;
+            "key_rename_prompt"
+        }
+        ["name", _] => {
+            keys::mutate(
+                app,
+                uid,
+                key,
+                "rename",
+                json!({"name":message["text"]}),
+                idem,
+            )
+            .await?;
+            "my_keys"
+        }
+        ["delete", _] => {
+            keys::mutate(app, uid, key, "delete", json!({}), idem).await?;
+            "my_keys_key_deleted"
+        }
+        ["devices", _] | ["device", _, _] => {
+            if parts[0] == "device" {
+                keys::mutate(app, uid, key, "device", json!({"device":sid}), idem).await?;
+            }
+            ctx["devices"] = keys::read(app, uid, key, "devices").await?["devices"].clone();
+            "key_devices"
+        }
+        ["replace", _] => "key_replace_server_select",
+        ["confirm", _, _] => "key_replace_confirm",
+        ["configure", _] => "new_key_server_select",
+        [action @ ("recreate" | "provision"), _, _] => {
+            let replaced = *action == "recreate";
+            keys::mutate(
+                app,
+                uid,
+                key,
+                if replaced { "replace" } else { "configure" },
+                json!({"server_id":sid}),
+                idem,
+            )
+            .await?;
+            return delivery(app, uid, key, replaced).await;
+        }
+        ["renew", _] => "payment_tariff_select",
+        ["tariff", _, _] => "payment_method_select",
+        ["pay", _, _, method] => {
+            let data = json!({"purpose":if key==0{"key_purchase"}else{"key_renewal"},"key_id":(key>0).then_some(key),"tariff_id":sid,"payment_type":method});
+            let order = db::run(&app.db, move |c| {
+                let q = payment::quote(c, uid, data, "telegram")?;
+                payment::create(c, uid, s(&q["quote_id"]), "telegram", &idem)
+            })
+            .await?;
+            return checkout(app, uid, chat, &order, "start").await;
+        }
+        ["order", id] => return checkout(app, uid, chat, id, "check").await,
+        ["cancel", id] => {
+            payment::process(app, uid, id, "cancel").await?;
+            "payment_canceled"
+        }
+        ["page", name] => name,
+        _ => "main",
+    };
+    render(app, uid, target, ctx).await
+}
+async fn checkout(app: &App, uid: i64, chat: i64, id: &str, action: &str) -> Result<Value> {
+    let v = payment::process(app, uid, id, action).await?;
+    if v["status"] == "paid" {
+        if v["access_status"] == "ready" {
+            return delivery(app, uid, n(&v["subscription_id"]), false).await;
+        }
+        return render(app, uid, "my_keys", json!({})).await;
+    }
+    if v["presentation"] == "placeholder" {
+        return render(app, uid, "demo_payment", json!({})).await;
+    }
+    if v["presentation"] == "telegram_invoice" {
+        let raw = payment::fetch(app, uid, id).await?;
+        let pricing: Value = serde_json::from_str(s(&raw["pricing_json"]))?;
+        let provider = if raw["payment_type"] == "cards" {
+            db::run(&app.db, |c| setting(c, "cards_provider_token")).await?
+        } else {
+            String::new()
+        };
+        call(app,"sendInvoice",json!({"chat_id":chat,"title":"WTPN","description":raw["description"],"payload":id,"provider_token":provider,"currency":v["charge_currency"],"prices":[{"label":"WTPN","amount":pricing["charge_minor"]}]})).await?;
+        return Ok(Value::Null);
+    }
+    let mut kb = vec![];
+    if !v["payment_url"].is_null() {
+        kb.push(vec![json!({"text":format!("💳 {} {}",s(&v["charge_amount"]),s(&v["charge_currency"])),"url":v["payment_url"]})]);
+    }
+    kb.push(vec![
+        btn("🔄", &format!("order:{id}")),
+        btn("❌", &format!("cancel:{id}")),
+        home(app),
+    ]);
+    Ok(page(&format!("WTPN · <code>{}</code>", html(id)), kb))
+}
+async fn delivery(app: &App, uid: i64, kid: i64, replaced: bool) -> Result<Value> {
+    let access = keys::read(app, uid, kid, "access").await?;
+    let mut v = render(app, uid, "key_delivery", json!({"kid":kid,"access":access})).await?;
+    v["reply_markup"]["inline_keyboard"].as_array_mut().context("keyboard")?.insert(0,json!([{"text":app.seed["page.key_details.button.btn_key_show_subscription"],"url":access["url"],"style":"success"}]));
+    if replaced {
+        v["text"] = json!(
+            s(&app.seed["page.key_delivery.text"])
+                .lines()
+                .next()
+                .unwrap_or("✅")
+        );
+        v.as_object_mut().unwrap().remove("media");
+    } else {
+        v["qr"] = access["url"].clone();
+    }
+    Ok(v)
+}
+async fn support(app: &App, uid: i64, chat: i64, message: &Value) -> Result<()> {
+    let mid = n(&message["message_id"]);
+    let text = html(s(&message["text"]));
+    let thread=db::run(&app.db,move|c|{
+        let tx=c.transaction()?;
+        tx.execute("INSERT INTO support_threads(user_id,user_telegram_id,initiator_type) VALUES(?,?,'user')",[uid,chat])?;
+        let id=tx.last_insert_rowid();
+        tx.execute("INSERT INTO support_messages(thread_id,sender_type,sender_telegram_id,text_html,source_chat_id,source_message_id) VALUES(?,'user',?,?,?,?)",params![id,chat,text,chat,mid])?;
+        tx.commit()?;Ok(id)
+    }).await?;
+    for admin in &app.cfg.admin_ids {
+        call(app,"copyMessage",json!({"chat_id":admin,"from_chat_id":chat,"message_id":mid,"reply_markup":{"inline_keyboard":[[btn("↩️",&format!("admin_reply:{thread}"))]]}})).await?;
+    }
+    Ok(())
+}
+pub async fn render(app: &App, uid: i64, screen: &str, ctx: Value) -> Result<Value> {
+    let screen = screen.to_owned();
+    let runtime = app.clone();
+    db::run(&app.db, move |c| {
+        pages::render(c, &runtime, uid, &screen, &ctx)
+    })
+    .await
+}
