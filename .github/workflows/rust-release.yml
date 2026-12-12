@@ -29,11 +29,13 @@ jobs:
       - run: cargo clippy --locked --target "$TARGET" --all-targets -- -D warnings
       - run: cargo test --locked --target "$TARGET"
       - run: cargo build --locked --release --target "$TARGET"
-      - run: |
-          bash -n install.sh
-          python3 checks/rust_smoke.py "target/$TARGET/release/yadrenovpn"
-          python3 checks/rust_telegram.py "target/$TARGET/release/yadrenovpn"
-          bash deploy/package-rust.sh "target/$TARGET/release/yadrenovpn"
+      - run: bash -n install.sh
+      - name: Check API, login and session persistence
+        run: python3 checks/rust_smoke.py "target/$TARGET/release/yadrenovpn"
+      - name: Check Telegram polling and access controls
+        run: python3 checks/rust_telegram.py "target/$TARGET/release/yadrenovpn"
+      - name: Package static executable and installer
+        run: bash deploy/package-rust.sh "target/$TARGET/release/yadrenovpn"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x86_64

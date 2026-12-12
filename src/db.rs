@@ -248,12 +248,26 @@ pub fn user(c: &Connection, tg: &Value, referrer: &str) -> Result<i64> {
         0
     };
     if uid == 0 {
-        let names = serde_json::from_str::<Vec<String>>(&setting(c, "account_name_pool")?)
-            .unwrap_or_default();
-        use rand::seq::SliceRandom;
-        let name = names.choose(&mut rand::thread_rng());
-        c.execute("INSERT INTO users(telegram_id,referral_code,account_name,last_activity_at,referred_by) VALUES(?,?,?,unixepoch(),(SELECT id FROM users WHERE referral_code=? AND deletion_pending=0 AND merged_into_user_id IS NULL))",params![tg["id"].as_i64(),uuid::Uuid::new_v4().simple().to_string()[..12].to_owned(),name,(!referrer.is_empty()).then_some(referrer)])?;
+        use rand::distributions::{Alphanumeric, DistString};
+        let code = loop {
+            let value = Alphanumeric.sample_string(&mut rand::rngs::OsRng, 8);
+            if one(c, "SELECT 1 FROM users WHERE referral_code=?", [&value])?.is_null() {
+                break value;
+            }
+        };
+        // Only legacy phone accounts use the name pool. Current logins and Telegram IDs
+        // use their native display names and leave the optional, unique alias empty.
+        c.execute("INSERT INTO users(telegram_id,referral_code,last_activity_at,referred_by) VALUES(?,?,unixepoch(),(SELECT id FROM users WHERE referral_code=? AND deletion_pending=0 AND merged_into_user_id IS NULL))",params![tg["id"].as_i64(),code,(!referrer.is_empty()).then_some(referrer)])?;
         uid = c.last_insert_rowid();
+        let r = one(
+            c,
+            "SELECT created_at, strftime('%Y-%m-%dT%H:%M:%SZ',created_at) AS stamp,referred_by FROM users WHERE id=?",
+            [uid],
+        )?;
+        let event = format!("evt_{}", uuid::Uuid::new_v4().simple());
+        let payments = json!({"contract_version":1,"total_count":0,"successful_count":0,"paid_key_count":0,"last_payment_at":null,"has_ever_paid_key":false,"amounts_by_currency":{}});
+        let payload = json!({"contract_version":if id>0{1}else{2},"event_id":event,"event":"user.registered","occurred_at":r["stamp"],"user_id":uid,"telegram_id":tg["id"],"user":{"user_id":uid,"telegram_id":tg["id"],"referrer_user_id":r["referred_by"],"payments":payments},"payment":null});
+        c.execute("INSERT INTO core_events(event_id,event_name,source_id,occurred_at,payload) VALUES(?,'user.registered',?,?,?)",params![event,uid.to_string(),s(&r["created_at"]),payload.to_string()])?;
     }
     if id > 0 {
         c.execute("UPDATE users SET username=?,first_name=?,last_name=?,last_activity_at=unixepoch(),is_bot_blocked=0 WHERE id=?",params![tg["username"].as_str(),tg["first_name"].as_str(),tg["last_name"].as_str(),uid])?;
@@ -264,6 +278,29 @@ pub fn user(c: &Connection, tg: &Value, referrer: &str) -> Result<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn registrations_outgrow_aliases() -> Result<()> {
+        let c = open(Path::new(":memory:"), "ru")?;
+        for id in 1..=128 {
+            user(&c, &json!({"id":id}), "")?;
+            user(&c, &Value::Null, "")?;
+        }
+        let counts = one(
+            &c,
+            "SELECT count(*) AS total,count(distinct referral_code) AS codes,count(account_name) AS aliases FROM users",
+            [],
+        )?;
+        assert_eq!(counts, json!({"total":256,"codes":256,"aliases":0}));
+        assert_eq!(
+            one(
+                &c,
+                "SELECT count(*) AS total FROM core_events WHERE event_name='user.registered'",
+                []
+            )?["total"],
+            256
+        );
+        Ok(())
+    }
     #[test]
     fn locales() -> Result<()> {
         for l in [
