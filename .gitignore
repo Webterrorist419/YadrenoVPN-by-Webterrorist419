@@ -1,4 +1,8 @@
 # Unignore specific files
+/target/
+/dist/
+/rust-config.json
+/data/
 !README.MD
 !.gitignore
 

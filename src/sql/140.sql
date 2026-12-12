@@ -1,0 +1,12 @@
+ALTER TABLE tariffs ADD COLUMN duration_value INTEGER;
+ALTER TABLE tariffs ADD COLUMN duration_unit TEXT NOT NULL DEFAULT 'day' CHECK(duration_unit IN ('hour','day','month'));
+ALTER TABLE tariffs ADD COLUMN activation_mode TEXT NOT NULL DEFAULT 'immediate' CHECK(activation_mode IN ('immediate','first_use'));
+ALTER TABLE tariffs ADD COLUMN description TEXT NOT NULL DEFAULT '';
+ALTER TABLE tariffs ADD COLUMN is_visible INTEGER NOT NULL DEFAULT 1 CHECK(is_visible IN (0,1));
+ALTER TABLE tariffs ADD COLUMN sale_currency TEXT;
+ALTER TABLE tariffs ADD COLUMN sale_price_minor INTEGER;
+ALTER TABLE vpn_keys ADD COLUMN first_use_duration_ms INTEGER CHECK(first_use_duration_ms IS NULL OR first_use_duration_ms > 0);
+ALTER TABLE vpn_keys ADD COLUMN panel_term_expiry_ms INTEGER;
+ALTER TABLE vpn_keys ADD COLUMN panel_term_enabled INTEGER;
+ALTER TABLE vpn_keys ADD COLUMN panel_term_checked_at INTEGER;
+ALTER TABLE vpn_keys ADD COLUMN panel_last_activity_at INTEGER;
