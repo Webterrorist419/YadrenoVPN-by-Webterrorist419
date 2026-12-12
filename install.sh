@@ -6,6 +6,176 @@ fail(){ printf 'Ошибка установки. %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail "Требуется Linux x86-64"
 [[ $EUID -eq 0 ]] || fail "Запустите через sudo bash"
 [[ -d /run/systemd/system ]] || fail "Нужен systemd"
+# BEGIN native HTTPS helpers
+check_certificate(){
+    local domain=$1 cert=$2 private=$3
+    [[ -s $cert && -s $private ]] || return 1
+    openssl x509 -in "$cert" -noout -checkend 0 >/dev/null || return 1
+    openssl x509 -in "$cert" -noout -checkhost "$domain" | grep -Fq "does match certificate" || return 1
+    local pub key
+    pub=$(openssl x509 -in "$cert" -noout -pubkey) || return 1
+    key=$(openssl pkey -in "$private" -passin pass: -pubout) || return 1
+    [[ -n $pub && $pub == "$key" ]]
+}
+proxy_config(){
+    local cert=${1:-} key=${2:-} fallback='return 404;'
+    if [[ -n $cert ]]; then fallback="return 308 https://$source\$request_uri;"; fi
+    cat <<CONF
+$owner
+server {
+    listen 80;
+    server_name $source;
+    location ^~ /.well-known/acme-challenge/ { root $challenge; }
+    location / { $fallback }
+}
+CONF
+    [[ -n $cert ]] || return 0
+    cat <<CONF
+server {
+    listen 443 ssl;
+    server_name $source;
+    ssl_certificate $cert;
+    ssl_certificate_key $key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 16m;
+    add_header X-Content-Type-Options nosniff always;
+    location / {
+        proxy_pass http://127.0.0.1:$port;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header Forwarded "";
+        proxy_buffering off;
+        proxy_read_timeout 90s;
+    }
+}
+CONF
+}
+reload_proxy(){
+    local report
+    report=$(nginx -t 2>&1) || { printf '%s\n' "$report" >&2; return 1; }
+    if [[ $report == *"conflicting server name"* ]]; then printf '%s\n' "$report" >&2; return 1; fi
+    systemctl enable nginx && systemctl reload-or-restart nginx
+}
+tls_preflight(){
+    local file
+    for file in "$proxy" "$timer" "$renew"; do
+        [[ ! -L $file ]] || fail "Ссылка вместо конфигурации HTTPS"
+        if [[ -e $file ]]; then
+            [[ -f $file && $(head -n1 "$file") == "$owner" ]] || fail "Настройка $file создана вручную"
+        fi
+    done
+    [[ $tls_mode != external ]] || return 0
+    local packages=(nginx openssl)
+    case "$tls_mode" in
+        pem) [[ -f $pem && -f $pkey ]] || fail "Нужны полная цепочка сертификата PEM и ключ" ;;
+        acme)
+            [[ $email =~ ^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,63}$ && $consent == --accept-tos ]] || fail "Для Let's Encrypt укажите email и --accept-tos"
+            packages+=(lego) ;;
+        *) fail "Выберите external, pem или acme" ;;
+    esac
+    local tool
+    for tool in "${packages[@]}"; do
+        if ! command -v "$tool" >/dev/null; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+            break
+        fi
+    done
+    if [[ $tls_mode == pem ]]; then
+        check_certificate "$source" "$pem" "$pkey" || fail "Проверьте домен, срок и соответствие закрытого ключа сертификату"
+        install -m600 -- "$pem" "$work/chain"
+        install -m600 -- "$pkey" "$work/key"
+    fi
+    nginx -t
+}
+save_tls(){
+    local file
+    mkdir "$snapshot/https"
+    for file in "$proxy" "$timer" "$renew"; do
+        if [[ -f $file ]]; then cp -a -- "$file" "$snapshot/https/"; fi
+    done
+    if systemctl is-enabled --quiet "${timer##*/}" 2>/dev/null; then touch "$snapshot/https/enabled"; fi
+}
+restore_tls(){
+    local saved=$1 file
+    [[ -d $saved/https ]] || return 0
+    for file in "$proxy" "$timer" "$renew"; do
+        if [[ -L $file ]] || { [[ -e $file ]] && [[ $(head -n1 "$file") != "$owner" ]]; }; then fail "Конфигурация HTTPS была изменена"; fi
+    done
+    if [[ -f $timer ]]; then systemctl disable --now "${timer##*/}" || :; fi
+    for file in "$proxy" "$timer" "$renew"; do
+        if [[ -f $saved/https/${file##*/} ]]; then
+            install -m644 -- "$saved/https/${file##*/}" "$file"
+        elif [[ -f $file ]]; then
+            rm -- "$file"
+        fi
+    done
+    systemctl daemon-reload
+    if [[ -f $saved/https/enabled ]]; then systemctl enable --now "${timer##*/}"; fi
+    if command -v nginx >/dev/null && systemctl is-active --quiet nginx; then nginx -t && systemctl reload nginx; fi
+}
+apply_proxy(){
+    local bundle cert key
+    if [[ -f $timer ]]; then systemctl disable --now "${timer##*/}" || return 1; fi
+    if [[ -f $renew ]]; then rm -f -- "$timer" "$renew" && systemctl daemon-reload || return 1; fi
+    if [[ $tls_mode == external ]]; then
+        if [[ -f $proxy ]]; then rm -- "$proxy" && reload_proxy || return 1; fi
+        return 0
+    fi
+    [[ ! -L $challenge && ! -L $secure && ! -L /etc/yadrenovpn-tls ]] || return 1
+    install -d -m755 /etc/nginx/conf.d "$challenge" || return 1
+    install -d -m700 "$secure" || return 1
+    if [[ $tls_mode == pem ]]; then
+        bundle=$(mktemp -d "$secure/pem-XXXXXXXX") || return 1
+        cert=$bundle/fullchain.pem
+        key=$bundle/privkey.pem
+        install -m600 "$work/chain" "$cert" && install -m600 "$work/key" "$key" || return 1
+    else
+        local client
+        client=$(command -v lego) || return 1
+        proxy_config > "$work/proxy" && install -m644 "$work/proxy" "$proxy" && reload_proxy || return 1
+        cert=$secure/certificates/$source.crt
+        key=$secure/certificates/$source.key
+        local opts=(--accept-tos --email "$email" --domains "$source" --path "$secure" --http --http.webroot "$challenge")
+        if [[ -s $cert && -s $key ]]; then
+            "$client" "${opts[@]}" renew --days 30 || return 1
+        else
+            "$client" "${opts[@]}" run || return 1
+        fi
+        cat > "$work/renew" <<UNIT
+$owner
+[Unit]
+Description=Renew YadrenoVPN certificate ($name)
+After=network-online.target nginx.service
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=$client ${opts[*]} renew --days 30
+ExecStartPost=/usr/sbin/nginx -t
+ExecStartPost=/usr/bin/systemctl reload nginx
+UNIT
+        cat > "$work/timer" <<UNIT
+$owner
+[Unit]
+Description=Renew YadrenoVPN certificate ($name)
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=2h
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+        install -m644 "$work/renew" "$renew" && install -m644 "$work/timer" "$timer" || return 1
+        systemctl daemon-reload && systemctl enable --now "${timer##*/}" || return 1
+    fi
+    check_certificate "$source" "$cert" "$key" || return 1
+    proxy_config "$cert" "$key" > "$work/proxy" && install -m644 "$work/proxy" "$proxy" && reload_proxy || return 1
+    curl -kfsS --noproxy '*' --resolve "$source:443:127.0.0.1" --retry 4 --retry-connrefused --max-time 6 "https://$source/health" | grep -q '"ready":true'
+}
+# END native HTTPS helpers
 list_instances() {
     local name service
     for service in /etc/systemd/system/yadrenovpn-*.service; do
@@ -50,8 +220,17 @@ menu() {
             3|4|5|6)
                 case $choice in 3) action=start;; 4) action=stop;; 5) action=restart;; 6) action=logs;; esac
                 bash "$0" "$action" "$name" || : ;;
-            7) read -rp 'Домен с внешним HTTPS-прокси > ' host
-               bash "$0" web "$name" "$host" || : ;;
+            7) read -rp 'Домен без https:// > ' host
+               read -rp "1) Внешний HTTPS  2) Свои файлы PEM  3) Let's Encrypt > " action
+               case $action in
+                    1) bash "$0" web "$name" "$host" external || : ;;
+                    2) read -rp 'Полная цепочка сертификата > ' source
+                       read -rp 'Закрытый ключ > ' tmp
+                       bash "$0" web "$name" "$host" pem "$source" "$tmp" || : ;;
+                    3) read -rp 'Адрес электронной почты > ' source
+                       read -rp "Для принятия условий Let's Encrypt (https://letsencrypt.org/repository/) введите ДА > " action
+                       if [[ $action == ДА ]]; then bash "$0" web "$name" "$host" acme "$source" --accept-tos || :; fi ;;
+               esac ;;
             8) bash "$0" web-off "$name" || : ;;
             9) read -rp 'Тег rust-v… или каталог с архивом > ' source
                bash "$0" upgrade "$name" "$source" || : ;;
@@ -77,6 +256,18 @@ unit=yadrenovpn-$name.service
 service=/etc/systemd/system/$unit
 archive=yadrenovpn-x86_64-unknown-linux-musl.tar.gz
 previous=$folder/rust-backups
+owner="# Managed by YadrenoVPN local manager: $name"
+proxy=/etc/nginx/conf.d/yadrenovpn-$name.conf
+renew=/etc/systemd/system/yadrenovpn-cert-$name.service
+timer=/etc/systemd/system/yadrenovpn-cert-$name.timer
+secure=/etc/yadrenovpn-tls/$name
+challenge=/var/www/yadrenovpn-$name
+tls_mode=external
+if [[ $action == web ]]; then tls_mode=${4:-external}; fi
+email=${5:-}
+consent=${6:-}
+pem=${5:-}
+pkey=${6:-}
 for file in "$root" "$folder" "$service" "$folder/app" "$folder/app/config.py" "$folder/app/web_runtime" "$folder/data" "$folder/data/vpn_bot.db" "$folder/instance.json" "$folder/web_runtime" "$folder/rust-config.json" "$folder/yadrenovpn" "$folder/yadrenovpn.new" "$previous" "$previous/LAST"; do
     [[ ! -L $file ]] || fail "Символическая ссылка в пути установки"
 done
@@ -122,6 +313,7 @@ restore(){
         sleep 2
         systemctl is-active --quiet "$unit" || fail "Не удалось запустить прежнюю службу"
     fi
+    restore_tls "$saved"
     printf 'Восстановлено из %s\n' "$saved"
 }
 if [[ $action == rollback ]]; then
@@ -144,6 +336,7 @@ if [[ $action == web || $action == web-off || $action == restore-db ]]; then
         else
             new_origin=off
         fi
+        tls_preflight
         "$work/yadrenovpn" web-config "$folder/rust-config.json" "$work/config.json" "$new_origin"
     fi
 elif [[ -d $source ]]; then
@@ -152,7 +345,7 @@ else
     [[ $source =~ ^rust-v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || fail "Укажите тег rust-vX.Y.Z или каталог с готовой сборкой"
     url="https://github.com/Webterrorist419/YadrenoVPN-by-Webterrorist419/releases/download/$source"
     for filename in "$archive.sha256" "$archive"; do
-        curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --retry 3 "$url/$filename" -o "$work/$filename"
+        curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 180 "$url/$filename" -o "$work/$filename"
     done
 fi
 if [[ $action == install || $action == upgrade ]]; then
@@ -193,6 +386,7 @@ else
     install -d -m700 "$previous"
     snapshot=$(mktemp -d "$previous/snapshot-XXXXXXXX")
     cp -a "$service" "$snapshot/service"
+    if [[ $action == web || $action == web-off ]]; then save_tls; fi
     if [[ -f $folder/instance.json ]]; then cp -a "$folder/instance.json" "$snapshot/instance.json"; fi
     systemctl is-active --quiet "$unit" && touch "$snapshot/running"
     systemctl is-enabled --quiet "$unit" && touch "$snapshot/enabled"
@@ -262,6 +456,9 @@ for _ in {1..60}; do
         sleep 1
         [[ $(systemctl show -p MainPID --value "$unit") == "$pid" ]] || continue
         systemctl is-active --quiet "$unit"
+        if [[ $action == web || $action == web-off ]]; then
+            apply_proxy || { printf 'Ошибка настройки HTTPS, восстанавливаю экземпляр\n' >&2; false; }
+        fi
         trap - ERR
         if [[ $mode == --apply-web ]]; then
             runuser -u "$account" -- ./yadrenovpn --publish-menu || printf 'Проверьте кнопку меню Telegram. Попытку можно повторить командой --publish-menu\n' >&2
