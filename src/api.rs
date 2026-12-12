@@ -340,7 +340,7 @@ pub fn promo(c: &Connection, id: i64, action: &str, code: &str) -> Result<Value>
     require(matches!(action, "check" | "activate"), "invalid_request")?;
     let mut p = one(
         c,
-        "SELECT id,code,type,discount_percent,expires_at FROM promo_codes WHERE code=? COLLATE NOCASE AND is_active=1 AND (issued_to_user_id IS NULL OR issued_to_user_id=?) AND (activation_limit IS NULL OR usage_count<activation_limit) AND (expires_at IS NULL OR datetime(expires_at)>CURRENT_TIMESTAMP)",
+        "SELECT id,code,type,discount_percent,expires_at FROM promo_codes WHERE code=? COLLATE NOCASE AND is_active=1 AND (issued_to_user_id IS NULL OR issued_to_user_id=?) AND (activation_limit IS NULL OR usage_count+(SELECT count(*) FROM promo_redemptions r WHERE r.promo_code_id=promo_codes.id AND r.status='reserved')<activation_limit) AND NOT EXISTS(SELECT 1 FROM promo_redemptions r WHERE r.promo_code_id=promo_codes.id AND r.user_id=?2 AND r.status IN ('reserved','applied')) AND (expires_at IS NULL OR datetime(expires_at)>CURRENT_TIMESTAMP)",
         params![code.trim(), id],
     )?;
     if p.is_null() {

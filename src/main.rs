@@ -33,6 +33,7 @@ mod removal;
 mod rewards;
 mod settlement;
 mod subscriptions;
+mod support;
 mod telegram;
 mod traffic;
 mod ui;

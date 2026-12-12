@@ -48,7 +48,7 @@ const FIELDS: &[(&str, &str, &str)] = &[
     (
         "support_claim_cleanup_mode",
         "Когда администратор отвечает",
-        "remove_button|delete",
+        "remove_button|delete_message",
     ),
     (
         "coupon_auto_discount_percent",

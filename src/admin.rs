@@ -149,22 +149,6 @@ async fn inbounds(app: &App, chat: i64, cmd: &[&str], previous: &Value) -> Resul
         &format!("admin_server:{id}"),
     ))
 }
-async fn support(app: &App, chat: i64, thread: i64, msg: &Value) -> Result<()> {
-    let dest=db::run(&app.db,move|c|{
-        let v=one(c,"UPDATE support_threads SET assigned_admin_id=?,last_message_at=CURRENT_TIMESTAMP WHERE id=? AND status='open' AND (assigned_admin_id IS NULL OR assigned_admin_id=?) RETURNING user_telegram_id",[chat,thread,chat])?;
-        require(!v.is_null(),"access_denied")?;Ok(n(&v["user_telegram_id"]))
-    }).await?;
-    let sent = telegram::call(
-        app,
-        "copyMessage",
-        json!({"chat_id":dest,"from_chat_id":chat,"message_id":msg["message_id"]}),
-    )
-    .await?;
-    let (text, mid) = (html(s(&msg["text"])), n(&msg["message_id"]));
-    db::run(&app.db,move|c|{
-        c.execute("INSERT INTO support_messages(thread_id,sender_type,sender_telegram_id,recipient_telegram_id,text_html,source_chat_id,source_message_id,delivered_message_id) VALUES(?,'admin',?,?,?,?,?,?)",params![thread,chat,dest,text,chat,mid,n(&sent["message_id"])])?;Ok(())
-    }).await
-}
 const FLAGS: &[&str] = &[
     "referral_enabled",
     "web_telegram_login_enabled",
@@ -200,6 +184,9 @@ pub async fn handle(
     let id = arg.parse::<i64>().unwrap_or_default();
     let text = s(&message["text"]).trim();
     let back = "admin_panel";
+    if matches!(action, "admin_ticket" | "admin_reply" | "admin_answer") {
+        return support::admin(app, chat, &args, message, &previous).await;
+    }
     if action == "admin_modules" {
         return module_jobs::dashboard(app, &args).await;
     }
@@ -264,10 +251,6 @@ pub async fn handle(
             "Telegram ID / @username / #ID".into(),
         )),
         "admin_credit" => Some((format!("admin_amount:{id}"), "± 100.00".into())),
-        "admin_reply" => Some((
-            format!("admin_answer:{id}"),
-            s(&app.seed["page.support_reply_start.text"]).into(),
-        )),
         "admin_addpromo" => Some((
             format!("admin_newpromo:{arg}"),
             "Код | % | дней | лимит".into(),
@@ -297,10 +280,6 @@ pub async fn handle(
             &Value::Null,
         )
         .await;
-    }
-    if action == "admin_answer" {
-        support(app, chat, id, message).await?;
-        return Ok(menu(app, "✅", vec![], back));
     }
     let retry = if action == "admin_ban" {
         let enabled = match args.get(2) {
@@ -399,6 +378,7 @@ pub async fn handle(
                 let mut main=vec![];
                 for (idx,cmd) in [(1,"admin_servers"),(2,"admin_payments"),(3,"admin_users"),(4,"admin_marketing"),(5,"admin_bot_settings")]{main.push(btn(&tr(&format!("admin_misc.admin_main_menu_kb.{idx}")),cmd));}
                 buttons.extend(main.chunks(2).map(|row|row.to_vec()));
+                buttons.push(line("💬 Поддержка","admin_ticket:list"));
             },
             "admin_servers"=>{
                 title=tr("admin_misc.admin_main_menu_kb.1");
@@ -487,6 +467,7 @@ pub async fn handle(
                 buttons.push(line(&format!("Реферальный коэффициент ×{}",u["referral_coefficient"]),&format!("admin_k:coefficient:{selected}:0")));
                 buttons.push(line(&tr("admin_users.user_view_kb.1"),&format!("admin_pick:{selected}")));
                 buttons.push(line("💰 ±",&format!("admin_credit:{selected}")));
+                if n(&u["telegram_id"])>0{buttons.push(line("💬 Переписка",&format!("admin_ticket:list:{selected}:0")));}
                 if !app.cfg.admin_ids.contains(&n(&u["telegram_id"])) {
                     buttons.push(line("🗑 Удалить аккаунт",&format!("admin_remove:{selected}")));
                 }

@@ -117,6 +117,22 @@ def run(executable, fixture):
             screen(266,1,"admin_cfg:open:10")
             assert "✅" in message(267,1,"-")["text"]
             print("Persistent reply keyboard, aliases and live removal passed")
+            screen(271,2,"/support")
+            incoming.put({"update_id":272,"message":{"message_id":272,"chat":{"id":2,"type":"private"},"from":{"id":2},"text":"Help"}})
+            assert outgoing.get(timeout=10)[0]=="copyMessage"
+            assert outgoing.get(timeout=10)[1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]=="admin_reply:1"
+            assert outgoing.get(timeout=10)[1]["chat_id"]==2
+            assert "admin_ticket:view:1:0" in screen(273,1,"admin_ticket:list")[1]
+            screen(274,1,"admin_reply:1")
+            copy=message(275,1,"Answer")
+            assert copy["chat_id"]==2 and copy["reply_markup"]["inline_keyboard"][0][0]["callback_data"]=="support_reply:1"
+            assert "✅" in outgoing.get(timeout=10)[1]["text"]
+            assert "Answer" in screen(276,1,"admin_ticket:view:1:0")[0]
+            screen(277,1,"admin_ticket:close:1")
+            with sqlite3.connect(Path(work,"data/vpn_bot.db")) as db:
+                assert db.execute("SELECT status,assigned_admin_id FROM support_threads").fetchone()==("closed",1)
+                assert db.execute("SELECT count(*) FROM support_messages").fetchone()==(2,)
+            print("Support ticket, exclusive assignment, reply, history and closure passed")
             assert "admin_filters:0" in screen(200, 1, "admin_users")[1]
             assert "admin_filters:256" in screen(201, 1, "admin_filters:0")[1]
             assert "admin_users:0:64" in screen(202, 1, "admin_filters:64")[1]

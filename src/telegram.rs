@@ -272,6 +272,7 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
             json!({"callback_query_id":cb["id"]}),
         )
         .await;
+        let remapped;
         match s(&cb["data"]) {
             "buy_key" => "cmd_buy",
             "my_keys" => "cmd_my_keys",
@@ -283,6 +284,20 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
             "route:profile" => "cmd_profile",
             "show_id" => "cmd_show_id",
             "balance_topup" => "cmd_balance_topup",
+            old if old.starts_with("key_") && old.contains(':') => {
+                let (action, id) = old.split_once(':').unwrap();
+                let new = match action {
+                    "key_show" => "key",
+                    "key_devices" => "devices",
+                    "key_renew" => "renew",
+                    "key_replace" => "replace",
+                    "key_rename" => "rename",
+                    "key_delete" => "delete",
+                    _ => action,
+                };
+                remapped = format!("{new}:{id}");
+                &remapped
+            }
             value => value,
         }
         .to_owned()
@@ -354,7 +369,25 @@ pub async fn handle(app: &App, chat: i64, update: Value) -> Result<()> {
         let _ = call(app, "sendMessage", keyboard["message"].take()).await;
     }
     if start {
-        if args.starts_with("bill1-") {
+        if let Some(raw) = args.strip_prefix("pr_") {
+            let code = raw.to_owned();
+            let result=db::run(&app.db,move|c|{
+                let tx=c.transaction()?;
+                let row=one(&tx,"SELECT id FROM promo_codes WHERE type='promo' AND code=? COLLATE NOCASE",[&code])?;
+                if row.is_null(){return Ok(Value::Null)}
+                let result=api::promo(&tx,uid,"activate",&code)?;
+                if result["ok"]==true{
+                    tx.execute("INSERT INTO promo_link_visits(promo_code_id,code,user_id,telegram_id,start_param) VALUES(?,?,?,?,?)",params![n(&row["id"]),code,uid,chat,format!("pr_{code}")])?;
+                }
+                tx.commit()?;Ok(result)
+            }).await?;
+            let page = if result["ok"] == true {
+                "promo_link_saved"
+            } else {
+                "promo_unavailable"
+            };
+            return deliver(app, chat, mid, render(app, uid, page, result).await?).await;
+        } else if args.starts_with("bill1-") {
             let _lock = keys::lock(uid).lock().await;
             let payload = args.to_owned();
             let order =
@@ -447,10 +480,16 @@ async fn user_action(
             remember(app, chat, json!({"next":"support"})).await;
             "support_start"
         }
-        ["support"] => {
-            support(app, uid, chat, message).await?;
-            "support_sent"
+        ["support_reply", _] => {
+            let exists=db::run(&app.db,move|c|one(c,"SELECT id FROM support_threads WHERE id=? AND user_id=? AND user_telegram_id=? AND status='open' AND channel='telegram'",[key,uid,chat])).await?;
+            if exists.is_null() {
+                "support_thread_unavailable"
+            } else {
+                remember(app, chat, json!({"next":format!("support:{key}")})).await;
+                "support_reply_start"
+            }
         }
+        ["support"] | ["support", _] => support::receive(app, uid, chat, key, message).await?,
         ["promo"] => {
             remember(app, chat, json!({"next":"applypromo"})).await;
             "promo_enter"
@@ -503,6 +542,7 @@ async fn user_action(
             "my_keys"
         }
         ["delete", _] => {
+            ctx["deleted"] = keys::read(app, uid, key, "summary").await?;
             keys::mutate(app, uid, key, "delete", json!({}), idem).await?;
             "my_keys_key_deleted"
         }
@@ -645,21 +685,6 @@ pub async fn delivery(app: &App, uid: i64, kid: i64, replaced: bool) -> Result<V
         v["qr"] = access["url"].clone();
     }
     Ok(v)
-}
-async fn support(app: &App, uid: i64, chat: i64, message: &Value) -> Result<()> {
-    let mid = n(&message["message_id"]);
-    let text = html(s(&message["text"]));
-    let thread=db::run(&app.db,move|c|{
-        let tx=c.transaction()?;
-        tx.execute("INSERT INTO support_threads(user_id,user_telegram_id,initiator_type) VALUES(?,?,'user')",[uid,chat])?;
-        let id=tx.last_insert_rowid();
-        tx.execute("INSERT INTO support_messages(thread_id,sender_type,sender_telegram_id,text_html,source_chat_id,source_message_id) VALUES(?,'user',?,?,?,?)",params![id,chat,text,chat,mid])?;
-        tx.commit()?;Ok(id)
-    }).await?;
-    for admin in &app.cfg.admin_ids {
-        call(app,"copyMessage",json!({"chat_id":admin,"from_chat_id":chat,"message_id":mid,"reply_markup":{"inline_keyboard":[[btn("↩️",&format!("admin_reply:{thread}"))]]}})).await?;
-    }
-    Ok(())
 }
 pub async fn render(app: &App, uid: i64, screen: &str, ctx: Value) -> Result<Value> {
     let screen = screen.to_owned();

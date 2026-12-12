@@ -395,6 +395,7 @@ pub(crate) fn fulfill(c: &Connection, uid: i64, id: &str) -> Result<()> {
             != "applied"
     {
         require(c.execute("UPDATE promo_redemptions SET status='applied',applied_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='reserved'",[id])?==1,"order_unavailable")?;
+        c.execute("UPDATE promo_link_visits SET converted_order_id=?,converted_at=CURRENT_TIMESTAMP WHERE id=(SELECT id FROM promo_link_visits WHERE promo_code_id=? AND user_id=? AND converted_order_id IS NULL ORDER BY id DESC LIMIT 1)",params![id,pid,uid])?;
         c.execute(
             "UPDATE promo_codes SET usage_count=usage_count+1 WHERE id=?",
             [pid],

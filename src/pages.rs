@@ -374,6 +374,9 @@ pub fn render(c: &Connection, app: &App, uid: i64, screen: &str, ctx: &Value) ->
         [view],
     )?;
     require(!raw.is_null(), "action_unavailable")?;
+    if view == "my_keys_key_deleted" && !ctx["deleted"].is_null() {
+        vars.extend(key_vars(&ctx["deleted"], &texts));
+    }
     if view == "expired_keys_deleted" {
         vars.insert("retention_days".into(), ctx["retention_days"].to_string());
         vars.insert(
